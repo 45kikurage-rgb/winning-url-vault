@@ -117,6 +117,7 @@ const OUTPUT_METHOD_LABELS = { unset:"未設定", normal:"通常URL", cokeon:"�
   wallet:"えらべるPay", paypay:"PayPay", text_single:"文字列" };
 const state = { cursor: null, cardId: null, authenticated: false, cards: new Map(), pendingItems: new Map(),
   activeJobId: null, dismissedJobId: null, progressHideJobId: null, progressHideTimer: null, pollTimer: null, refreshing: false, dialogPendingId: null,
+  jobSignature: "", lastJobSignature: "", lastFullLoadAt: 0,
   campaigns: [], assignmentCardId: null, assignmentPreview: null, closeCampaignId: null,
   correctionCampaignId: null, winningLists: [], outputProductId: null, exportProductId: null, reassignProductId:null, reassignPreview:null,
   exportItem: null, exportBatch: null, pendingExportBatch: null, exportPaypayKind: null, deviceOnlyMode: false,
@@ -1986,6 +1987,7 @@ async function loadJob() {
   const result = await api(state.activeJobId ? `/api/jobs/${state.activeJobId}` : "/api/jobs/latest");
   if (!result.job) return;
   state.activeJobId = result.job.id;
+  state.jobSignature = [result.job.id, result.job.status, result.job.processed, result.job.accepted].join(":");
   showJobProgress(result.job);
 }
 
@@ -1998,13 +2000,25 @@ function stopPolling() {
   state.pollTimer = null;
 }
 
-async function refreshVisibleData() {
+async function refreshVisibleData(force = false) {
   if (!state.authenticated || document.hidden || state.refreshing) return;
   state.refreshing = true;
   try {
-    await Promise.allSettled([loadJob(), load()]);
-    if (document.body.dataset.activeTab === "sorting") {
-      await refreshProvisionalUI().catch(error => console.warn("provisional refresh", error));
+    await loadJob().catch(error => console.warn("job poll", error));
+    // The full reload re-reads and re-renders every list, so it runs only
+    // when something actually moved: the job changed state or progress, a
+    // minute passed, or the user came back to the app (force). A job sent
+    // from another device changes the signature and is picked up on the
+    // next tick just like a local one.
+    const jobChanged = state.jobSignature !== state.lastJobSignature;
+    const stale = Date.now() - state.lastFullLoadAt >= 60 * 1000;
+    if (force || jobChanged || stale || !state.cardsLoaded) {
+      await load().catch(error => console.warn("data refresh", error));
+      state.lastFullLoadAt = Date.now();
+      state.lastJobSignature = state.jobSignature;
+      if (document.body.dataset.activeTab === "sorting") {
+        await refreshProvisionalUI().catch(error => console.warn("provisional refresh", error));
+      }
     }
   } finally {
     state.refreshing = false;
@@ -2055,14 +2069,14 @@ function startPolling() {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     void keepSessionAlive();
-    void refreshVisibleData();
+    void refreshVisibleData(true);
   }
 });
 window.addEventListener("pageshow", event => {
-  if (event.persisted) void refreshVisibleData();
+  if (event.persisted) void refreshVisibleData(true);
 });
-window.addEventListener("focus", () => { void refreshVisibleData(); });
-window.addEventListener("online", () => { void refreshVisibleData(); });
+window.addEventListener("focus", () => { void refreshVisibleData(true); });
+window.addEventListener("online", () => { void refreshVisibleData(true); });
 
 async function retry() {
   $("retry").disabled = true;
@@ -2395,7 +2409,7 @@ async function deleteUsedCoupons() {
   finally {button.disabled=false;}
 }
 $("recheckUsage").onclick=recheckSortingUsage;
-$("retrySortingLoad").onclick = () => { void refreshVisibleData(); };
+$("retrySortingLoad").onclick = () => { void refreshVisibleData(true); };
 $("deleteUsed").onclick=deleteUsedCoupons;
 
 
