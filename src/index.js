@@ -18,8 +18,9 @@ import { registeredDevice, deviceSessionValid, newDeviceCookie, enrollDevice, ch
 import { analyzeCouponImage } from './image-analysis.js';
 import {
   classifyValue, codeCard, extractInputValues, isGenericName, normalizeAnalysis,
-  normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson
+  normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson, stripAnalysisImages
 } from "./core.js";
+import { cleanupAnalysisImages } from "./analysis-cleanup.js";
 import {
   VaultLedgerError, assignCardToCampaign, assignmentPreview, reassignmentPreview, reassignWinningProduct, closeCampaign, closePreview,
   enrichCards, getRevenueSummary, outboxStatus, processOutbox, processRevenueOutbox, refreshCampaigns, retryOutbox,
@@ -31,7 +32,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.10.0";
+const VERSION = "0.11.0";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -238,11 +239,15 @@ async function analyzerRequest(env, values, options = {}) {
 async function processAnalysis(env, item, result) {
   const source=intakeSource(item.intake_source);
   if (result?.status === "used" && result.url === item.value) {
-    await markUsed(env, item.id, result);
+    await markUsed(env, item.id, stripAnalysisImages(result));
     return { id:item.id, status:"used" };
   }
   const normalized = normalizeAnalysis(result);
-  const analysisJson = JSON.stringify(result);
+  // The persisted copy never carries the per-item image data. The image
+  // itself is preserved through normalized.imageDataUri on the pending /
+  // product record, exactly as the staged intake path already handles it.
+  const persisted = stripAnalysisImages(result);
+  const analysisJson = JSON.stringify(persisted);
   if (!normalized.valid) {
     await env.DB.prepare("UPDATE items SET analysis_json=?,analyzed_at=? WHERE id=?")
       .bind(analysisJson, nowSql(), item.id).run();
@@ -252,7 +257,7 @@ async function processAnalysis(env, item, result) {
   const existing = await env.DB.prepare(`SELECT c.id card_id FROM product_master p
     JOIN cards c ON c.product_id=p.id WHERE p.match_key=? AND p.confirmed=1 AND c.expires_on=? AND c.intake_source=? LIMIT 1`)
     .bind(normalized.matchKey, normalized.expiresOn,source).first();
-  if (existing) return assignCard(env, item.id, existing.card_id, result);
+  if (existing) return assignCard(env, item.id, existing.card_id, persisted);
 
   let pending = await env.DB.prepare("SELECT id,image_data_uri FROM pending_confirmations WHERE match_key=? AND expires_on=? AND intake_source=?")
     .bind(normalized.matchKey, normalized.expiresOn,source).first();
@@ -272,7 +277,7 @@ async function processAnalysis(env, item, result) {
       const confirmedDuringAnalysis = await env.DB.prepare(`SELECT c.id card_id FROM product_master p
         JOIN cards c ON c.product_id=p.id WHERE p.match_key=? AND p.confirmed=1 AND c.expires_on=? AND c.intake_source=? LIMIT 1`)
         .bind(normalized.matchKey, normalized.expiresOn,source).first();
-      if (confirmedDuringAnalysis) return assignCard(env, item.id, confirmedDuringAnalysis.card_id, result);
+      if (confirmedDuringAnalysis) return assignCard(env, item.id, confirmedDuringAnalysis.card_id, persisted);
       return markUnresolved(env, item, "確認候補グループを作成できませんでした");
     }
   } else if (!pending.image_data_uri && normalized.imageDataUri) {
@@ -1433,6 +1438,9 @@ export default {
       await recoverTikTokVideos(env);
       await processOutbox(env, { limit: 50 });
       await processRevenueOutbox(env, { limit: 20 });
+      // Drain the pre-strip analysis backlog in small chunks. A failure
+      // here must not affect the recovery work above; the next run retries.
+      try { await cleanupAnalysisImages(env); } catch {}
     })());
   }
 };

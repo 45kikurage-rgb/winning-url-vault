@@ -1,3 +1,5 @@
+import { stripAnalysisImages } from "./core.js";
+
 // Only an explicit, per-URL analyzer verdict can mark a coupon as used.
 export function usageVerdict(result, value) {
   if (!result || result.url !== value) return 'unknown';
@@ -23,7 +25,7 @@ export async function markUsed(env, itemId, result, write = statements => env.DB
     env.DB.prepare(`UPDATE items SET status='used',card_id=NULL,pending_id=NULL,
     analysis_json=?,analyzed_at=CURRENT_TIMESTAMP WHERE id=?
     AND status IN ('received','queued','active','pending_confirmation','unresolved','used') AND ${unassigned}`)
-    .bind(JSON.stringify(result), itemId),
+    .bind(JSON.stringify(stripAnalysisImages(result)), itemId),
     env.DB.prepare(`DELETE FROM unresolved_items WHERE item_id=? AND EXISTS(
       SELECT 1 FROM items WHERE id=? AND status='used' AND ${unassigned})`).bind(itemId,itemId)
   ]);

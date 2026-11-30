@@ -190,3 +190,17 @@ export function normalizeAnalysis(result) {
   };
 }
 
+
+// Analyzer results can carry the product image twice (a data URI and a raw
+// base64 copy, together several hundred KB per URL). The image itself is
+// kept once on the product/pending record, never per item: every path that
+// persists an analysis onto an item must drop both keys first, the same
+// removal the staged finalize applies in SQL.
+export function stripAnalysisImages(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  if (!("productImageDataUri" in value) && !("imageBase64" in value)) return value;
+  const copy = { ...value };
+  delete copy.productImageDataUri;
+  delete copy.imageBase64;
+  return copy;
+}
