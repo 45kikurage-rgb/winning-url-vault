@@ -121,7 +121,7 @@ const state = { cursor: null, cardId: null, authenticated: false, cards: new Map
   campaigns: [], assignmentCardId: null, assignmentPreview: null, closeCampaignId: null,
   correctionCampaignId: null, winningLists: [], outputProductId: null, exportProductId: null, reassignProductId:null, reassignPreview:null,
   exportItem: null, exportBatch: null, pendingExportBatch: null, exportPaypayKind: null, deviceOnlyMode: false,
-  sortingSource:'arunomatic',sortingLoadSequence:0, unresolvedItems: new Map(), imageAnalysisItemId: null, couponImageData: null, cardsLoaded: false };
+  sortingSource:'arunomatic',sortingLoadSequence:0, unresolvedItems: new Map(), unresolvedSelection: new Set(), imageAnalysisItemId: null, imageAnalysisItemIds: null, couponImageData: null, cardsLoaded: false };
 
 async function api(path, options) {
   if(/^\/api\/(cards|pending|unresolved|usage)(?:[/?]|$)/.test(path) && !new URL(path,location.origin).searchParams.has('intake_source'))path+=(path.includes('?')?'&':'?')+'intake_source='+state.sortingSource;
@@ -466,10 +466,18 @@ async function load() {
         ? `<a class="secondary unknown-open" href="${esc(openUrl)}" target="_blank" rel="noreferrer">開く</a>` : "";
       const imageAnalysis = /^https?:\/\//i.test(openUrl)
         ? `<button data-image-unresolved="${esc(item.id)}">画像で判定</button>` : "";
-      return `<div class="unknown-row"><span>${esc(item.reason)}</span><details><summary>受信内容を確認</summary><div class="unknown-value">${esc(item.value)}</div></details><div class="unknown-actions">${open}${imageAnalysis}<button class="secondary" data-copy-unresolved="${esc(item.id)}">コピー</button><button class="danger" data-delete-unresolved="${esc(item.id)}">削除</button></div><small>${esc(item.pattern_key || "未知パターン")} / 再解析 ${Number(item.retry_count || 0)}回</small></div>`;
+      const checked = state.unresolvedSelection.has(item.id) ? " checked" : "";
+      return `<div class="unknown-row"><label class="unknown-select"><input type="checkbox" data-check-unresolved="${esc(item.id)}"${checked}> まとめて判定する</label><span>${esc(item.reason)}</span><details><summary>受信内容を確認</summary><div class="unknown-value">${esc(item.value)}</div></details><div class="unknown-actions">${open}${imageAnalysis}<button class="secondary" data-copy-unresolved="${esc(item.id)}">コピー</button><button class="danger" data-delete-unresolved="${esc(item.id)}">削除</button></div><small>${esc(item.pattern_key || "未知パターン")} / 再解析 ${Number(item.retry_count || 0)}回</small></div>`;
     }).join("");
     const unresolvedById = new Map(unresolved.items.map(item => [item.id, item]));
     state.unresolvedItems = unresolvedById;
+    for (const selectedId of [...state.unresolvedSelection]) if (!unresolvedById.has(selectedId)) state.unresolvedSelection.delete(selectedId);
+    document.querySelectorAll("[data-check-unresolved]").forEach(box => box.onchange = () => {
+      if (box.checked) state.unresolvedSelection.add(box.dataset.checkUnresolved);
+      else state.unresolvedSelection.delete(box.dataset.checkUnresolved);
+      renderUnresolvedBulkBar();
+    });
+    renderUnresolvedBulkBar();
     document.querySelectorAll("[data-image-unresolved]").forEach(button => button.onclick = () => openImageAnalysis(button.dataset.imageUnresolved));
     document.querySelectorAll("[data-copy-unresolved]").forEach(button => button.onclick = async () => {
       await writeClipboard(unresolvedById.get(button.dataset.copyUnresolved)?.value || "");
@@ -517,11 +525,49 @@ function resetImageAnalysis() {
   for (const id of ["imageProductName", "imageDisplayName", "imageRedeemPlace", "imageSpecification", "imageExpiresOn"]) $(id).value = "";
 }
 
+function renderUnresolvedBulkBar() {
+  const bar = $("unresolvedBulkBar");
+  if (!bar) return;
+  const count = state.unresolvedSelection.size;
+  bar.classList.toggle("hidden", count === 0);
+  if (!count) return;
+  $("unresolvedBulkCount").textContent = `${count}件を選択中`;
+  const groups = new Set([...state.unresolvedSelection].map(selectedId => state.unresolvedItems.get(selectedId)?.groupKey).filter(Boolean));
+  $("bulkSameCampaign").classList.toggle("hidden", groups.size === 0);
+}
+
+function selectSameCampaign() {
+  const groups = new Set([...state.unresolvedSelection].map(selectedId => state.unresolvedItems.get(selectedId)?.groupKey).filter(Boolean));
+  if (!groups.size) return;
+  for (const item of state.unresolvedItems.values()) if (item.groupKey && groups.has(item.groupKey)) state.unresolvedSelection.add(item.id);
+  document.querySelectorAll("[data-check-unresolved]").forEach(box => { box.checked = state.unresolvedSelection.has(box.dataset.checkUnresolved); });
+  renderUnresolvedBulkBar();
+}
+
+function openImageAnalysisBatch() {
+  const ids = [...state.unresolvedSelection].filter(selectedId => state.unresolvedItems.has(selectedId));
+  if (!ids.length) return;
+  resetImageAnalysis();
+  state.imageAnalysisItemId = ids[0];
+  state.imageAnalysisItemIds = ids;
+  $("imageAnalysisCount").textContent = `未判定URL ${ids.length}件`;
+  $("imageAnalysisUrl").textContent = ids.length > 1 ? `${state.unresolvedItems.get(ids[0]).value} ほか${ids.length - 1}件` : state.unresolvedItems.get(ids[0]).value;
+  $("confirmCouponImage").textContent = `選択中の${ids.length}件を確定`;
+  $("imageAnalysisDialog").showModal();
+}
+
+function resetImageAnalysisTarget() {
+  state.imageAnalysisItemIds = null;
+  $("imageAnalysisCount").textContent = "未判定URL 1件";
+  $("confirmCouponImage").textContent = "この1件を確定";
+}
+
 function openImageAnalysis(itemId) {
   const item = state.unresolvedItems.get(itemId);
   if (!item) return;
   state.imageAnalysisItemId = itemId;
   resetImageAnalysis();
+  resetImageAnalysisTarget();
   $("imageAnalysisUrl").textContent = item.value;
   $("imageAnalysisDialog").showModal();
 }
@@ -630,7 +676,8 @@ async function confirmSelectedImage() {
   imageConfirmations.add(itemId);
   const button = $("confirmCouponImage");
   button.disabled = true;
-  $("imageAnalysisMessage").textContent = "この1件を確定しています…";
+  const batchIds = Array.isArray(state.imageAnalysisItemIds) && state.imageAnalysisItemIds.length > 1 ? state.imageAnalysisItemIds : null;
+  $("imageAnalysisMessage").textContent = batchIds ? `選択中の${batchIds.length}件を確定しています…` : "この1件を確定しています…";
   const body = {
     product_name: $("imageProductName").value,
     display_name: $("imageDisplayName").value,
@@ -639,9 +686,16 @@ async function confirmSelectedImage() {
     expires_on: $("imageExpiresOn").value
   };
   try {
-    await api(`/api/unresolved/${itemId}/image-confirm`, {
-      method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body)
-    });
+    if (batchIds) {
+      await api("/api/unresolved/image-confirm-batch", {
+        method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify({ ids: batchIds, ...body })
+      });
+      state.unresolvedSelection.clear();
+    } else {
+      await api(`/api/unresolved/${itemId}/image-confirm`, {
+        method:"POST", headers:{ "content-type":"application/json" }, body:JSON.stringify(body)
+      });
+    }
     if (current()) {
       $("imageAnalysisDialog").close();
       state.imageAnalysisItemId = null;
@@ -2159,12 +2213,16 @@ $("pasteCouponImage").onclick = pasteCouponImage;
 $("couponImageFile").onchange = event => setCouponImage(event.currentTarget.files?.[0]);
 $("reanalyzeCouponImage").onclick = analyzeSelectedImage;
 $("confirmCouponImage").onclick = confirmSelectedImage;
-$("imageAnalysisClose").onclick = () => { $("imageAnalysisDialog").close(); state.imageAnalysisItemId = null; resetImageAnalysis(); };
+$("imageAnalysisClose").onclick = () => { $("imageAnalysisDialog").close(); state.imageAnalysisItemId = null; resetImageAnalysis(); resetImageAnalysisTarget(); };
 $("imageAnalysisDialog").addEventListener("close", () => {
   if ($("imageAnalysisDialog").open) return;
   state.imageAnalysisItemId = null;
   resetImageAnalysis();
+  resetImageAnalysisTarget();
 });
+$("bulkImageJudge").onclick = openImageAnalysisBatch;
+$("bulkSameCampaign").onclick = selectSameCampaign;
+$("bulkClearSelection").onclick = () => { state.unresolvedSelection.clear(); document.querySelectorAll("[data-check-unresolved]").forEach(box => { box.checked = false; }); renderUnresolvedBulkBar(); };
 $("dialogClose").onclick = () => { $("itemsDialog").close(); invalidateItems(); };
 $("itemsDialog").addEventListener("close", () => { if (!$("itemsDialog").open) invalidateItems(); });
 $("loadMore").onclick = loadItems;

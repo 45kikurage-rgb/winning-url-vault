@@ -1,3 +1,14 @@
+// Grouping key for "the same coupon campaign": LDCP URLs that share a
+// campaignId are the same coupon kind issued to different accounts; only
+// encDataCode differs per ticket. Returns null for non-LDCP values.
+export function lawsonCampaignKey(value) {
+  if (!lawsonLoginUrl(value)) return null;
+  try {
+    const campaign = new URL(value).searchParams.get("campaignId");
+    return campaign ? `ldcp:${campaign}` : null;
+  } catch { return null; }
+}
+
 // Keep coupon credentials and query bytes intact; change only the known route.
 export function lawsonLoginUrl(value) {
   try {
