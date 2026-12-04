@@ -13,7 +13,7 @@ import { usageOverview, recheckUsage, deleteUsed, markUsed } from './usage.js';
 import {IntakeError,sendingIdentity,limitSending,listSendingTokens,issueSendingToken,revokeSendingToken} from './sending-auth.js';
 import {readIntake,beginIntake,materializeIntake,dispatchIntake,recoverIntakes} from './intake.js';
 import { modeInfo, changeMode, maybeReceiveProvisional, provisionalOverview, publishBucket, deleteProvisionalItem } from "./provisional.js";
-import { lawsonLoginUrl } from './lawson-url.js';
+import { lawsonLoginUrl, lawsonCampaignKey } from './lawson-url.js';
 import { registeredDevice, deviceSessionValid, newDeviceCookie, enrollDevice, challengeDevice, verifyDevice } from './device-auth.js';
 import { analyzeCouponImage } from './image-analysis.js';
 import {
@@ -917,7 +917,7 @@ async function reanalyzePending(env, pendingId) {
 async function listUnresolved(env,source='arunomatic') {
   const rows = await env.DB.prepare(`SELECT i.id,i.value,i.received_at,u.reason,u.pattern_key,u.retry_count,u.last_error
     FROM unresolved_items u JOIN items i ON i.id=u.item_id WHERE i.intake_source=? ORDER BY i.received_at ASC LIMIT 500`).bind(source).all();
-  return json({ ok: true, items: (rows.results || []).map(item => ({ ...item, openUrl: lawsonLoginUrl(item.value) || item.value })) });
+  return json({ ok: true, items: (rows.results || []).map(item => ({ ...item, openUrl: lawsonLoginUrl(item.value) || item.value, groupKey: lawsonCampaignKey(item.value) })) });
 }
 
 async function unresolvedItem(env, itemId) {
@@ -941,28 +941,30 @@ async function analyzeUnresolvedImage(request, env, itemId) {
   return json({ ok: true, itemId: item.id, proposal });
 }
 
-async function confirmUnresolvedImage(request, env, itemId) {
-  const item = await unresolvedItem(env, itemId);
-  if (!item) return json({ ok: false, error: "未判定データが見つかりません" }, 404);
-  const body = await request.json().catch(() => ({}));
+function imageConfirmationValues(body) {
   const rawName = String(body.product_name || "").normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 160);
   const normalizedName = normalizeName(rawName);
   const displayName = String(body.display_name || rawName).normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, 64);
   const redeemPlace = normalizeRedeemPlace(body.redeem_place);
   const specification = normalizeSpecification(body.specification);
   const expiresOn = String(body.expires_on || "").trim();
-  if (isGenericName(rawName)) return json({ ok: false, error: "正式な商品名を入力してください" }, 400);
+  if (isGenericName(rawName)) return { error: "正式な商品名を入力してください" };
   if (!normalizedName || !displayName || !redeemPlace || !/^20\d{2}-\d{2}-\d{2}$/.test(expiresOn)) {
-    return json({ ok: false, error: "商品名・表示名・利用先・使用期限を確認してください" }, 400);
+    return { error: "商品名・表示名・利用先・使用期限を確認してください" };
   }
+  return { values: { rawName, displayName, redeemPlace, specification, expiresOn } };
+}
+
+async function applyImageConfirmation(env, item, values) {
+  const { rawName, displayName, redeemPlace, specification, expiresOn } = values;
   const requiredConditions = stableJson({});
-  const matchKey = [normalizedName, specification, redeemPlace, requiredConditions].join("\u001f");
+  const matchKey = [normalizeName(rawName), specification, redeemPlace, requiredConditions].join("\u001f");
   let product = await env.DB.prepare("SELECT id FROM product_master WHERE match_key=? AND confirmed=1").bind(matchKey).first();
   if (!product) {
     const productId = id();
     await env.DB.prepare(`INSERT OR IGNORE INTO product_master
       (id,source_type,raw_name,normalized_name,display_name,redeem_place,specification,required_conditions,match_key,confirmed)
-      VALUES (?,?,?,?,?,?,?,?,?,1)`).bind(productId, "image", rawName, normalizedName, displayName, redeemPlace,
+      VALUES (?,?,?,?,?,?,?,?,?,1)`).bind(productId, "image", rawName, normalizeName(rawName), displayName, redeemPlace,
         specification, requiredConditions, matchKey).run();
     product = await env.DB.prepare("SELECT id FROM product_master WHERE match_key=? AND confirmed=1").bind(matchKey).first();
   } else {
@@ -986,7 +988,33 @@ async function confirmUnresolvedImage(request, env, itemId) {
     env.DB.prepare("DELETE FROM unresolved_items WHERE item_id=?").bind(item.id)
   ]);
   await audit(env, item.id, "unresolved_image_confirmed", { productId: product.id, cardId: card.id });
-  return json({ ok: true, itemId: item.id, productId: product.id, cardId: card.id, classified: 1 });
+  return { productId: product.id, cardId: card.id };
+}
+
+async function confirmUnresolvedImage(request, env, itemId) {
+  const item = await unresolvedItem(env, itemId);
+  if (!item) return json({ ok: false, error: "未判定データが見つかりません" }, 404);
+  const body = await request.json().catch(() => ({}));
+  const parsed = imageConfirmationValues(body);
+  if (parsed.error) return json({ ok: false, error: parsed.error }, 400);
+  const { productId, cardId } = await applyImageConfirmation(env, item, parsed.values);
+  return json({ ok: true, itemId: item.id, productId, cardId, classified: 1 });
+}
+
+async function confirmUnresolvedImageBatch(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const parsed = imageConfirmationValues(body);
+  if (parsed.error) return json({ ok: false, error: parsed.error }, 400);
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(value => String(value)).filter(Boolean))].slice(0, 200);
+  if (!ids.length) return json({ ok: false, error: "対象が選択されていません" }, 400);
+  let applied = 0, skipped = 0, productId = null, cardId = null;
+  for (const itemId of ids) {
+    const item = await unresolvedItem(env, itemId);
+    if (!item) { skipped++; continue; }
+    const result = await applyImageConfirmation(env, item, parsed.values);
+    productId = result.productId; cardId = result.cardId; applied++;
+  }
+  return json({ ok: true, applied, skipped, productId, cardId, classified: applied });
 }
 
 async function deleteUnresolved(env, itemId) {
@@ -1391,6 +1419,7 @@ export default {
       }
       const unresolvedImageAnalyze = url.pathname.match(/^\/api\/unresolved\/([0-9a-f-]+)\/image-analyze$/i);
       if (unresolvedImageAnalyze && request.method === "POST") return analyzeUnresolvedImage(request, env, unresolvedImageAnalyze[1]);
+      if (url.pathname === "/api/unresolved/image-confirm-batch" && request.method === "POST") return confirmUnresolvedImageBatch(request, env);
       const unresolvedImageConfirm = url.pathname.match(/^\/api\/unresolved\/([0-9a-f-]+)\/image-confirm$/i);
       if (unresolvedImageConfirm && request.method === "POST") return confirmUnresolvedImage(request, env, unresolvedImageConfirm[1]);
       const unresolvedItem = url.pathname.match(/^\/api\/unresolved\/([0-9a-f-]+)$/i);

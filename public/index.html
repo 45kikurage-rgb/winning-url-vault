@@ -140,7 +140,8 @@
   </section>
 
   <section class="unresolved panel">
-    <div class="row"><div><h2>未判定の受信内容</h2><p>URLを開いてスクリーンショットを撮り、1件ずつ画像で判定できます。</p></div><div class="row"><button id="retryCokeon" class="secondary">Coke ONだけ再解析</button><button id="retry">再解析</button></div></div>
+    <div class="row"><div><h2>未判定の受信内容</h2><p>URLを開いてスクリーンショットを撮り、画像で判定できます。同じクーポンはチェックを入れてまとめて判定できます。</p></div><div class="row"><button id="retryCokeon" class="secondary">Coke ONだけ再解析</button><button id="retry">再解析</button></div></div>
+    <div id="unresolvedBulkBar" class="hidden"><span id="unresolvedBulkCount"></span><button id="bulkImageJudge" type="button">画像で判定（一括）</button><button id="bulkSameCampaign" class="secondary" type="button">同じキャンペーンを全部選択</button><button id="bulkClearSelection" class="secondary" type="button">選択を解除</button></div>
     <strong id="unknownBottom">—件</strong><div id="unknownList"></div>
   </section>
   </section>
@@ -196,7 +197,7 @@
 </dialog>
 
 <dialog id="imageAnalysisDialog">
-  <div class="dialog-head"><div><small>未判定URL 1件</small><h2>画像で判定</h2></div><button id="imageAnalysisClose" class="secondary" type="button">閉じる</button></div>
+  <div class="dialog-head"><div><small id="imageAnalysisCount">未判定URL 1件</small><h2>画像で判定</h2></div><button id="imageAnalysisClose" class="secondary" type="button">閉じる</button></div>
   <p class="image-analysis-guide">商品名と利用期限が見えるスクリーンショットを貼り付けてください。読取結果を確認してから、このURLだけを確定します。</p>
   <div id="imageAnalysisUrl" class="unknown-value"></div>
   <div class="image-input-actions">
