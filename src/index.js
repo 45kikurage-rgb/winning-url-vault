@@ -21,6 +21,7 @@ import {
   normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson, stripAnalysisImages
 } from "./core.js";
 import { cleanupAnalysisImages } from "./analysis-cleanup.js";
+import { backfillCokeOnCodes } from "./cokeon-duplicates.js";
 import {
   VaultLedgerError, assignCardToCampaign, assignmentPreview, reassignmentPreview, reassignWinningProduct, closeCampaign, closePreview,
   enrichCards, getRevenueSummary, outboxStatus, processOutbox, processRevenueOutbox, refreshCampaigns, retryOutbox,
@@ -1470,9 +1471,14 @@ export default {
       // Drain the pre-strip analysis backlog in small chunks. A failure
       // here must not affect the recovery work above; the next run retries.
       try { await cleanupAnalysisImages(env); } catch {}
+      // Stamp legacy Coke ON rows with their ticket code, oldest first,
+      // so duplicate checks resolve through the code index. Same rules:
+      // a failure here retries on the next run.
+      try { await backfillCokeOnCodes(env); } catch {}
     })());
   }
 };
+
 
 
 

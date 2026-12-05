@@ -64,10 +64,11 @@ export async function materializeIntake(env, receipt) {
   for(let start=receipt.cursor;start<plan.length;start+=40){
     const chunk=plan.slice(start,start+40),statements=[];
     for(const [offset,item] of chunk.entries()){
-      statements.push(env.DB.prepare(`INSERT OR IGNORE INTO items(id,value,canonical_value,value_type,status,intake_source)
-        SELECT ?,?,?,?,'queued',? WHERE EXISTS(SELECT 1 FROM intake_receipts WHERE job_id=? AND status='receiving')
+      statements.push(env.DB.prepare(`INSERT OR IGNORE INTO items(id,value,canonical_value,value_type,status,intake_source,cokeon_code)
+        SELECT ?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM intake_receipts WHERE job_id=? AND status='receiving')
         AND NOT EXISTS(SELECT 1 FROM items WHERE id=?)`)
-        .bind(item.id,item.storedValue,item.canonicalValue,item.type,intakeSource(item.intakeSource),jobId,
+        .bind(item.id,item.storedValue,item.canonicalValue,item.type,intakeSource(item.intakeSource),
+          item.type==='cokeon'?item.code:null,jobId,
           cokeDuplicates.get(classifyValue(item.storedValue)?.code)||''));
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO analysis_job_items(job_id,item_id,ordinal,state,updated_at)
         SELECT ?,id,?,'queued',? FROM items WHERE id=?
@@ -110,4 +111,5 @@ export async function recoverIntakes(env,processFully) {
   const rows=await env.DB.prepare('SELECT * FROM intake_receipts WHERE dispatched=0 ORDER BY created_at LIMIT 10').all();
   for(const receipt of rows.results||[]){try{await dispatchIntake(env,await materializeIntake(env,receipt),processFully);}catch{console.error('Intake recovery deferred',receipt.job_id);}}
 }
+
 

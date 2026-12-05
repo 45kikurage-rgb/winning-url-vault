@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS items (
   value TEXT NOT NULL,
   canonical_value TEXT NOT NULL UNIQUE,
   value_type TEXT NOT NULL,
+  cokeon_code TEXT,
   card_id TEXT,
   pending_id TEXT,
   status TEXT NOT NULL DEFAULT 'received',
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS idx_items_card ON items(card_id, status, received_at, id);
 CREATE INDEX IF NOT EXISTS idx_items_pending ON items(pending_id, status);
 CREATE INDEX IF NOT EXISTS idx_items_received_status ON items(datetime(received_at),status,id);
+CREATE INDEX IF NOT EXISTS idx_items_cokeon_code ON items(cokeon_code) WHERE cokeon_code IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS analysis_jobs (
   id TEXT PRIMARY KEY,
@@ -415,3 +417,4 @@ CREATE TABLE IF NOT EXISTS vault_single_wins (
 );
 CREATE INDEX IF NOT EXISTS idx_single_wins_card ON vault_single_wins(card_id,intake_source,created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_single_wins_snapshot ON vault_single_wins(snapshot_key) WHERE invalidated_at IS NULL;
+
