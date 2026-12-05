@@ -98,12 +98,14 @@ async function finishReceive(env, receipt) {
       const chunk = plan.slice(cursor, cursor + 30);
       const statements = [];
       for (const entry of chunk) {
+        const classified = classifyValue(entry.value);
         statements.push(env.DB.prepare(
-          "INSERT OR IGNORE INTO items(id,value,canonical_value,value_type,status,analysis_json) " +
-          "SELECT ?,?,?,?,'provisional',? WHERE EXISTS " +
+          "INSERT OR IGNORE INTO items(id,value,canonical_value,value_type,status,analysis_json,cokeon_code) " +
+          "SELECT ?,?,?,?,'provisional',?,? WHERE EXISTS " +
           "(SELECT 1 FROM provisional_receipts WHERE id=? AND status='receiving') " +
           "AND NOT EXISTS(SELECT 1 FROM items WHERE id=?)"
-        ).bind(entry.id, entry.value, entry.canonical, entry.type, JSON.stringify(entry.analysis), receipt.id, cokeDuplicates.get(classifyValue(entry.value)?.code)||''));
+        ).bind(entry.id, entry.value, entry.canonical, entry.type, JSON.stringify(entry.analysis),
+          classified?.type === "cokeon" ? classified.code : null, receipt.id, cokeDuplicates.get(classified?.code)||''));
         statements.push(env.DB.prepare(
           "INSERT OR IGNORE INTO provisional_entries(item_id,receipt_id,bucket_id,source_label,parsed_expiry) " +
           "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM items WHERE id=? AND status='provisional')"
@@ -328,5 +330,6 @@ export async function publishBucket(env, slot, bucketId, form) {
   return { ok: true, slot, cardId: card.id, count: Number(count.n), priceRecorded: amount !== null,
     warning: amount !== null ? "入力金額は暫定メモです。収益単価はキャンペーンへ仕分け後に確認・設定してください。" : "" };
 }
+
 
 
