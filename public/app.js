@@ -1366,12 +1366,14 @@ function campaignLabel(campaign) {
 }
 
 let campaignManagement = null;
+let campaignReorder = null;
 let managementDialog = null;
 let managementSaving = false;
 
 async function loadCampaignManagement() {
   campaignManagement = await api("/api/campaign-management").catch(() => null);
-  $("campaignCreate").classList.toggle("hidden", !campaignManagement);
+  $("campaignCreate").classList.toggle("hidden", !campaignManagement || !!campaignReorder);
+  $("campaignReorderOpen").classList.toggle("hidden", !campaignManagement || !!campaignReorder);
 }
 
 function placementActions(campaign) {
@@ -1382,9 +1384,7 @@ function placementActions(campaign) {
   const order = row.layout_enabled ? '<small>配置順 ' + (campaignManagement.campaigns.slice(0, position).filter(item => item.layout_enabled && !item.ending).length + 1) + '</small>' : '';
   return `<button type="button" class="secondary" data-manage-edit="${id}">編集</button>
     <button type="button" class="secondary" data-manage-layout="${id}">${row.layout_enabled ? '配置換え対象' : '配置換え対象外'}</button>
-    ${order}<button type="button" class="secondary" data-manage-move="-1" data-manage-id="${id}" aria-label="配置順を上へ" ${position === 0 ? 'disabled' : ''}>↑</button>
-    <button type="button" class="secondary" data-manage-move="1" data-manage-id="${id}" aria-label="配置順を下へ" ${position === campaignManagement.campaigns.length - 1 ? 'disabled' : ''}>↓</button>
-    <button type="button" class="secondary" data-manage-end="${id}">終了へ</button>`;
+    ${order}<button type="button" class="secondary" data-manage-end="${id}">終了へ</button>`;
 }
 
 async function openCampaignManagement(action, id = null, assignment = null) {
@@ -1469,20 +1469,80 @@ async function saveCampaignManagement(event) {
   }
 }
 
-async function moveCampaign(id, offset) {
-  if (managementSaving || !campaignManagement) return;
-  const ids = campaignManagement.campaigns.map(row => row.id);
+function reorderTargets() {
+  return campaignManagement.campaigns.filter(row => row.layout_enabled && !row.ending);
+}
+
+function renderCampaignReorder() {
+  const rows = campaignReorder.ids.map(id => campaignManagement.campaigns.find(row => row.id === id)).filter(Boolean);
+  $("campaignMetric").textContent = `配置順変更中：対象 ${rows.length}件（「完了」を押すまで保存されません）`;
+  $("campaigns").innerHTML = rows.length ? rows.map((row, i) => `<article class="campaign-row">
+    <div><strong>${esc(row.name)}</strong><small><span>開始 ${esc(row.start_date || '未取得')}</span><span>配置順 ${i + 1}</span></small></div>
+    <div class="campaign-actions"><button type="button" class="secondary" data-reorder-move="-1" data-reorder-id="${esc(row.id)}" aria-label="配置順を上へ" ${i === 0 ? 'disabled' : ''}>↑</button>
+    <button type="button" class="secondary" data-reorder-move="1" data-reorder-id="${esc(row.id)}" aria-label="配置順を下へ" ${i === rows.length - 1 ? 'disabled' : ''}>↓</button></div>
+  </article>`).join('') : '<div class="empty">配置換え対象のキャンペーンはありません</div>';
+  document.querySelectorAll("[data-reorder-move]").forEach(button => button.onclick = () => moveReorderDraft(button.dataset.reorderId, Number(button.dataset.reorderMove)));
+}
+
+function moveReorderDraft(id, offset) {
+  if (!campaignReorder) return;
+  const ids = campaignReorder.ids;
   const from = ids.indexOf(id), to = from + offset;
   if (from < 0 || to < 0 || to >= ids.length) return;
   [ids[from], ids[to]] = [ids[to], ids[from]];
+  renderCampaigns();
+}
+
+function setReorderMode(on) {
+  $("campaignReorderBar").classList.toggle("hidden", !on);
+  $("campaignSearch").classList.toggle("hidden", on);
+  $("campaignFilters").classList.toggle("hidden", on);
+  $("refreshCampaigns").disabled = on;
+  $("campaignCreate").classList.toggle("hidden", on || !campaignManagement);
+  $("campaignReorderOpen").classList.toggle("hidden", on || !campaignManagement);
+}
+
+function openCampaignReorder() {
+  if (!campaignManagement || managementSaving || campaignReorder) return;
+  const targets = reorderTargets();
+  if (targets.length < 2) {
+    $("ledgerSyncStatus").textContent = "配置換え対象のキャンペーンが2件未満のため、並び替えできません。";
+    return;
+  }
+  campaignReorder = { ids: targets.map(row => row.id) };
+  setReorderMode(true);
+  renderCampaigns();
+}
+
+function closeCampaignReorder() {
+  campaignReorder = null;
+  setReorderMode(false);
+  renderCampaigns();
+}
+
+async function saveCampaignReorder() {
+  if (!campaignReorder || managementSaving || !campaignManagement) return;
+  const draft = campaignReorder.ids;
+  const targetSet = new Set(draft);
+  const slots = [];
+  campaignManagement.campaigns.forEach((row, i) => { if (targetSet.has(row.id)) slots.push(i); });
+  if (slots.length !== draft.length) { closeCampaignReorder(); await loadCampaigns(); return; }
+  const ids = campaignManagement.campaigns.map(row => row.id);
+  slots.forEach((slot, i) => { ids[slot] = draft[i]; });
   managementSaving = true;
+  $("campaignReorderDone").disabled = true;
   try {
     campaignManagement = await submitCampaignChange({ action: "reorder", ids });
-    renderCampaigns();
+    closeCampaignReorder();
+    await loadCampaigns();
   } catch (error) {
+    closeCampaignReorder();
     await loadCampaigns();
     $("ledgerSyncStatus").textContent = error.message;
-  } finally { managementSaving = false; }
+  } finally {
+    managementSaving = false;
+    $("campaignReorderDone").disabled = false;
+  }
 }
 
 function campaignHtml(campaign) {
@@ -1498,6 +1558,7 @@ function campaignHtml(campaign) {
 }
 
 function renderCampaigns() {
+  if (campaignReorder && campaignManagement) { renderCampaignReorder(); return; }
   const groups = {all:state.campaigns,active:state.campaigns.filter(c=>c.status==='active'),attention:state.campaigns.filter(c=>['closing','correcting'].includes(c.status)),closed:state.campaigns.filter(c=>c.status==='closed')};
   const query = $('campaignSearch').value.trim().toLocaleLowerCase();
   const shown = groups[campaignFilter].filter(c=>(c.campaign_name+' '+c.lottery_start_date).toLocaleLowerCase().includes(query));
@@ -1542,7 +1603,6 @@ function bindCampaignControls() {
   document.querySelectorAll("[data-manage-edit]").forEach(button => button.onclick = () => openCampaignManagement("update", button.dataset.manageEdit));
   document.querySelectorAll("[data-manage-end]").forEach(button => button.onclick = () => openCampaignManagement("end", button.dataset.manageEnd));
   document.querySelectorAll("[data-manage-layout]").forEach(button => button.onclick = () => openCampaignManagement("set_layout_enabled", button.dataset.manageLayout));
-  document.querySelectorAll("[data-manage-move]").forEach(button => button.onclick = () => moveCampaign(button.dataset.manageId, Number(button.dataset.manageMove)));
   document.querySelectorAll("[data-close-campaign]").forEach(button => button.onclick = () => openClose(button.dataset.closeCampaign));
   document.querySelectorAll("[data-correct-campaign]").forEach(button => button.onclick = () => openCorrection(button.dataset.correctCampaign));
 }
@@ -2263,6 +2323,9 @@ $("logout").onclick = logout;
 $("openTrialReset").onclick = openTrialReset;
 $("refreshCampaigns").onclick = loadCampaigns;
 $("campaignCreate").onclick = () => openCampaignManagement("create");
+$("campaignReorderOpen").onclick = openCampaignReorder;
+$("campaignReorderDone").onclick = saveCampaignReorder;
+$("campaignReorderCancel").onclick = closeCampaignReorder;
 $("campaignManageForm").onsubmit = saveCampaignManagement;
 $("campaignManageCancel").onclick = () => {
   const assignment = managementDialog?.assignment;

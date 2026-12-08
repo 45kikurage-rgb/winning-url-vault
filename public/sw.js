@@ -1,4 +1,4 @@
-const CACHE = "winning-url-vault-pwa-home-t-20261122";
+const CACHE = "winning-url-vault-pwa-home-t-20261208";
 const ASSETS = [
   "/",
   "/index.html",

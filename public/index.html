@@ -160,7 +160,8 @@
   <section id="tabCampaigns" class="tab-page hidden">
   <section class="panel ledger-panel">
     <div class="row"><div><h2>キャンペーン連携</h2><p>中央管理台帳のキャンペーンと同期します。表示はキャンペーン名＋抽選開始日、関連付けはcampaign_idです。</p></div>
-      <div class="actions"><button id="refreshCampaigns" class="secondary">再読込</button><button id="campaignCreate" type="button" class="hidden">新規キャンペーン</button></div></div>
+      <div class="actions"><button id="refreshCampaigns" class="secondary">再読込</button><button id="campaignCreate" type="button" class="hidden">新規cp</button><button id="campaignReorderOpen" type="button" class="secondary hidden">配置順変更</button></div></div>
+    <div id="campaignReorderBar" class="actions hidden"><span>配置順変更中（配置換え対象のみ表示）</span><button id="campaignReorderDone" type="button">完了</button><button id="campaignReorderCancel" type="button" class="secondary">キャンセル</button></div>
     <div id="ledgerSyncStatus" class="sync-summary">同期状態を確認中…</div>
     <label for="campaignSearch" class="sr-only">キャンペーンを検索</label><input id="campaignSearch" type="search" placeholder="キャンペーンを検索" autocomplete="off">
     <div id="campaignFilters" class="campaign-filters"><button data-cp-filter="all" aria-pressed="true">すべて</button><button data-cp-filter="active" class="secondary" aria-pressed="false">実施中</button><button data-cp-filter="attention" class="secondary" aria-pressed="false">要対応</button><button data-cp-filter="closed" class="secondary" aria-pressed="false">終了済み</button></div><p id="campaignMetric" class="meta"></p>
