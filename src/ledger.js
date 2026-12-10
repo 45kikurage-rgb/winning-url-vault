@@ -34,10 +34,14 @@ export async function getRevenueSummary(env, at = Date.now()) {
   }
   const [monthly, daily] = await Promise.all([
     env.DB.prepare(`SELECT COALESCE(SUM(amount),0) amount,
-      COALESCE(SUM(CASE WHEN unit_price IS NULL THEN winner_count ELSE 0 END),0) unpriced_count
+      COALESCE(SUM(CASE WHEN pricing_mode='balance_total' THEN unknown_count
+        WHEN unit_price IS NULL THEN winner_count ELSE 0 END),0) unpriced_count
       FROM product_monthly_revenue WHERE month=?`).bind(period.month).first(),
-    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN p.unit_price IS NULL THEN 0 ELSE p.unit_price END),0) amount,
-      COALESCE(SUM(CASE WHEN p.unit_price IS NULL THEN 1 ELSE 0 END),0) unpriced_count
+    env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN p.pricing_mode='balance_total'
+        THEN COALESCE(a.assigned_amount,0) ELSE COALESCE(p.unit_price,0) END),0) amount,
+      COALESCE(SUM(CASE WHEN p.pricing_mode='balance_total'
+        THEN CASE WHEN a.assigned_amount IS NULL THEN 1 ELSE 0 END
+        WHEN p.unit_price IS NULL THEN 1 ELSE 0 END),0) unpriced_count
       FROM items i JOIN item_campaign_assignments a ON a.item_id=i.id
       JOIN ledger_products p ON p.product_id=a.product_id
       WHERE i.status='active' AND datetime(i.received_at)>=datetime(?) AND datetime(i.received_at)<datetime(?)`)
@@ -242,28 +246,58 @@ function enqueueProductAndTotals(db, productId, campaignId, occurredAt) {
   ];
 }
 
-function refreshProductRevenueStatement(db, productId, occurredAt) {
+// The balance judged at assignment time, frozen on the assignment row.
+// Only giftee Box analysis carries a balance; anything else stays unknown
+// (NULL) instead of being invented. Extraction and rechecks never rewrite it.
+const ASSIGNED_AMOUNT_SQL = `CASE
+  WHEN json_valid(i.analysis_json)
+    AND json_extract(i.analysis_json,'$.site')='giftee_box'
+    AND json_extract(i.analysis_json,'$.kind')='box'
+    AND json_type(i.analysis_json,'$.balance') IN ('integer','real')
+    AND CAST(json_extract(i.analysis_json,'$.balance') AS REAL) >= 0
+    AND CAST(json_extract(i.analysis_json,'$.balance') AS REAL) = CAST(json_extract(i.analysis_json,'$.balance') AS INTEGER)
+    THEN CAST(json_extract(i.analysis_json,'$.balance') AS INTEGER)
+  WHEN json_valid(i.analysis_json)
+    AND json_extract(i.analysis_json,'$.site')='giftee_box'
+    AND json_extract(i.analysis_json,'$.kind')='box'
+    AND json_type(i.analysis_json,'$.balance')='text'
+    AND json_extract(i.analysis_json,'$.balance') <> ''
+    AND json_extract(i.analysis_json,'$.balance') NOT GLOB '*[^0-9]*'
+    THEN CAST(json_extract(i.analysis_json,'$.balance') AS INTEGER)
+  ELSE NULL
+END`;
+
+export function refreshProductRevenueStatement(db, productId, occurredAt) {
+  const amount = `CASE WHEN p.pricing_mode='balance_total' THEN COALESCE(SUM(a.assigned_amount),0)
+      WHEN p.unit_price IS NULL THEN NULL ELSE COUNT(*)*p.unit_price END`;
+  const changed = `(product_monthly_revenue.winner_count<>excluded.winner_count
+      OR product_monthly_revenue.pricing_mode<>excluded.pricing_mode
+      OR product_monthly_revenue.unit_price IS NOT excluded.unit_price
+      OR product_monthly_revenue.unknown_count<>excluded.unknown_count
+      OR product_monthly_revenue.amount IS NOT excluded.amount)`;
   return db.prepare(`INSERT INTO product_monthly_revenue
-    (month,campaign_id,product_id,winner_count,unit_price,amount,source_revision,sync_status,attempts,next_attempt_at,last_error,updated_at)
-    SELECT strftime('%Y-%m',datetime(i.received_at,'+9 hours')),a.campaign_id,a.product_id,COUNT(*),p.unit_price,
-      CASE WHEN p.unit_price IS NULL THEN NULL ELSE COUNT(*)*p.unit_price END,
-      CASE WHEN p.unit_price IS NULL THEN 0 ELSE 1 END,
-      CASE WHEN p.unit_price IS NULL THEN 'unset' ELSE 'pending' END,0,NULL,NULL,?
+    (month,campaign_id,product_id,winner_count,pricing_mode,unit_price,unknown_count,amount,source_revision,sync_status,attempts,next_attempt_at,last_error,updated_at)
+    SELECT strftime('%Y-%m',datetime(i.received_at,'+9 hours')),a.campaign_id,a.product_id,COUNT(*),p.pricing_mode,
+      CASE WHEN p.pricing_mode='balance_total' THEN NULL ELSE p.unit_price END,
+      CASE WHEN p.pricing_mode='balance_total'
+        THEN COALESCE(SUM(CASE WHEN a.assigned_amount IS NULL THEN 1 ELSE 0 END),0) ELSE 0 END,
+      ${amount},
+      CASE WHEN (${amount}) IS NULL THEN 0 ELSE 1 END,
+      CASE WHEN (${amount}) IS NULL THEN 'unset' ELSE 'pending' END,0,NULL,NULL,?
     FROM item_campaign_assignments a JOIN items i ON i.id=a.item_id
     JOIN ledger_products p ON p.product_id=a.product_id
     WHERE a.product_id=? AND i.status='active' AND datetime(i.received_at)>=datetime(?)
-    GROUP BY strftime('%Y-%m',datetime(i.received_at,'+9 hours')),a.campaign_id,a.product_id,p.unit_price
+    GROUP BY strftime('%Y-%m',datetime(i.received_at,'+9 hours')),a.campaign_id,a.product_id,p.pricing_mode,p.unit_price
     ON CONFLICT(month,product_id) DO UPDATE SET
-      winner_count=excluded.winner_count,unit_price=excluded.unit_price,amount=excluded.amount,
-      source_revision=CASE WHEN excluded.unit_price IS NOT NULL AND
-        (product_monthly_revenue.winner_count<>excluded.winner_count OR product_monthly_revenue.unit_price IS NOT excluded.unit_price)
+      winner_count=excluded.winner_count,pricing_mode=excluded.pricing_mode,
+      unit_price=excluded.unit_price,unknown_count=excluded.unknown_count,amount=excluded.amount,
+      source_revision=CASE WHEN excluded.amount IS NOT NULL AND ${changed}
         THEN product_monthly_revenue.source_revision+1 ELSE product_monthly_revenue.source_revision END,
-      sync_status=CASE WHEN excluded.unit_price IS NULL THEN 'unset' WHEN
-        product_monthly_revenue.winner_count<>excluded.winner_count OR product_monthly_revenue.unit_price IS NOT excluded.unit_price
+      sync_status=CASE WHEN excluded.amount IS NULL THEN 'unset' WHEN ${changed}
         THEN 'pending' ELSE product_monthly_revenue.sync_status END,
-      attempts=CASE WHEN product_monthly_revenue.winner_count<>excluded.winner_count OR product_monthly_revenue.unit_price IS NOT excluded.unit_price THEN 0 ELSE product_monthly_revenue.attempts END,
-      next_attempt_at=CASE WHEN product_monthly_revenue.winner_count<>excluded.winner_count OR product_monthly_revenue.unit_price IS NOT excluded.unit_price THEN NULL ELSE product_monthly_revenue.next_attempt_at END,
-      last_error=CASE WHEN product_monthly_revenue.winner_count<>excluded.winner_count OR product_monthly_revenue.unit_price IS NOT excluded.unit_price THEN NULL ELSE product_monthly_revenue.last_error END,
+      attempts=CASE WHEN ${changed} THEN 0 ELSE product_monthly_revenue.attempts END,
+      next_attempt_at=CASE WHEN ${changed} THEN NULL ELSE product_monthly_revenue.next_attempt_at END,
+      last_error=CASE WHEN ${changed} THEN NULL ELSE product_monthly_revenue.last_error END,
       updated_at=excluded.updated_at
     WHERE product_monthly_revenue.finalized_at IS NULL`).bind(occurredAt, productId, REVENUE_START_UTC);
 }
@@ -323,8 +357,8 @@ export async function assignCardToCampaign(env, cardId, campaignId, choice = {})
       .bind(occurredAt,product.product_id,campaignId));
   }
   const assignmentStatementIndex = statements.length;
-  statements.push(env.DB.prepare(`INSERT OR IGNORE INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at)
-    SELECT i.id,?,?,? FROM items i WHERE i.card_id=? AND i.status='active'
+  statements.push(env.DB.prepare(`INSERT OR IGNORE INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at,assigned_amount)
+    SELECT i.id,?,?,?,${ASSIGNED_AMOUNT_SQL} FROM items i WHERE i.card_id=? AND i.status='active'
     AND NOT EXISTS(SELECT 1 FROM item_campaign_assignments a WHERE a.item_id=i.id)`)
     .bind(campaignId, product.product_id, occurredAt, cardId));
   statements.push(...enqueueProductAndTotals(env.DB, product.product_id, campaignId, occurredAt));
@@ -363,8 +397,8 @@ export async function assignSingleWinToCampaign(env, operation) {
       (product_id,campaign_id,card_id,product_name,redemption_place,product_spec,valid_until,identity_key,assigned_at,is_archived,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,0,?,?)`).bind(productId,campaignId,cardId,model.raw_name,
         model.redeem_place || null,model.specification || null,model.expires_on || null,identityKey(model),occurredAt,occurredAt,occurredAt),
-    env.DB.prepare(`INSERT INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at)
-      SELECT i.id,?,?,? FROM items i WHERE ${eligible}`)
+    env.DB.prepare(`INSERT INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at,assigned_amount)
+      SELECT i.id,?,?,?,${ASSIGNED_AMOUNT_SQL} FROM items i WHERE ${eligible}`)
       .bind(campaignId,productId,occurredAt,cardId,source,operation.item_ids_json),
     ...enqueueProductAndTotals(env.DB,productId,campaignId,occurredAt),
     refreshProductRevenueStatement(env.DB,productId,occurredAt),
@@ -412,6 +446,7 @@ export async function reassignmentPreview(env, productId, destinationCampaignId)
     .bind(destinationCampaignId, source.identity_key).first();
   if (existing && (existing.is_archived || existing.card_id !== source.card_id ||
     existing.output_method !== source.output_method || existing.unit_price !== source.unit_price ||
+    existing.pricing_mode !== source.pricing_mode ||
     existing.show_in_permanent !== source.show_in_permanent)) {
     throw new VaultLedgerError("移動先に設定の異なる同一商品があります。商品設定と重複登録を確認してください", 409, "DESTINATION_PRODUCT_CONFLICT");
   }
@@ -440,9 +475,9 @@ export async function reassignWinningProduct(env, productId, destinationCampaign
   if (!preview.target_product_id) {
     statements.push(env.DB.prepare(`INSERT INTO ledger_products
       (product_id,campaign_id,card_id,product_name,redemption_place,product_spec,valid_until,
-      identity_key,assigned_at,output_method,show_in_permanent,unit_price,is_archived,created_at,updated_at)
+      identity_key,assigned_at,output_method,show_in_permanent,unit_price,pricing_mode,balance_total_auto,is_archived,created_at,updated_at)
       SELECT ?,?,card_id,product_name,redemption_place,product_spec,valid_until,identity_key,?,
-      output_method,show_in_permanent,unit_price,0,?,? FROM ledger_products
+      output_method,show_in_permanent,unit_price,pricing_mode,balance_total_auto,0,?,? FROM ledger_products
       WHERE product_id=? AND is_archived=0`)
       .bind(newProductId,destinationCampaignId,occurredAt,occurredAt,occurredAt,productId));
   }
@@ -454,9 +489,10 @@ export async function reassignWinningProduct(env, productId, destinationCampaign
   statements.push(...enqueueProductAndTotals(env.DB,productId,preview.from_campaign_id,occurredAt));
   statements.push(...enqueueProductAndTotals(env.DB,newProductId,destinationCampaignId,occurredAt));
   statements.push(env.DB.prepare(`UPDATE product_monthly_revenue
-    SET winner_count=0,amount=CASE WHEN unit_price IS NULL THEN NULL ELSE 0 END,
-      source_revision=CASE WHEN unit_price IS NULL THEN source_revision ELSE source_revision+1 END,
-      sync_status=CASE WHEN unit_price IS NULL THEN 'unset' ELSE 'pending' END,
+    SET winner_count=0,unknown_count=0,
+      amount=CASE WHEN pricing_mode='balance_total' THEN 0 WHEN unit_price IS NULL THEN NULL ELSE 0 END,
+      source_revision=CASE WHEN amount IS NULL THEN source_revision ELSE source_revision+1 END,
+      sync_status=CASE WHEN amount IS NULL THEN 'unset' ELSE 'pending' END,
       attempts=0,next_attempt_at=NULL,last_error=NULL,updated_at=?
     WHERE product_id=? AND finalized_at IS NULL`).bind(occurredAt,productId));
   statements.push(refreshProductRevenueStatement(env.DB,newProductId,occurredAt));
@@ -567,19 +603,121 @@ export async function retryOutbox(env) {
   return processOutbox(env, { limit: 50 });
 }
 
+
+// Switching the extraction method of a newly created card to e-raberu Pay
+// also switches pricing to the frozen balance total, but only when every
+// assigned item actually has a judged balance. Products that already existed
+// when balance-total pricing arrived keep unit pricing until switched by hand,
+// so their recorded revenue never changes behind the user's back.
+export async function applyOutputMethodPricing(env, productId, method) {
+  const model = await env.DB.prepare(
+    "SELECT pricing_mode,balance_total_auto FROM ledger_products WHERE product_id=?").bind(productId).first();
+  if (!model || !model.balance_total_auto) return model?.pricing_mode || 'unit_price';
+  let mode = 'unit_price';
+  if (method === 'wallet') {
+    const stats = await env.DB.prepare(`SELECT COUNT(*) total,
+      COALESCE(SUM(CASE WHEN a.assigned_amount IS NULL THEN 1 ELSE 0 END),0) unknown_count
+      FROM item_campaign_assignments a JOIN items i ON i.id=a.item_id
+      WHERE a.product_id=? AND i.status='active'`).bind(productId).first();
+    if (Number(stats?.total) > 0 && Number(stats.unknown_count) === 0) mode = 'balance_total';
+  }
+  if (mode !== model.pricing_mode) {
+    const occurredAt = now();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE ledger_products SET pricing_mode=?,updated_at=? WHERE product_id=?")
+        .bind(mode, occurredAt, productId),
+      refreshProductRevenueStatement(env.DB, productId, occurredAt)
+    ]);
+  }
+  return mode;
+}
+
+export async function setPricingMode(env, productId, mode) {
+  if (!['unit_price','balance_total'].includes(mode)) {
+    throw new VaultLedgerError("金額方式が不正です", 400, "INVALID_PRICING_MODE");
+  }
+  const model = await env.DB.prepare(
+    "SELECT product_id,output_method,pricing_mode FROM ledger_products WHERE product_id=?").bind(productId).first();
+  if (!model) throw new VaultLedgerError("当選カードが見つかりません", 404, "PRODUCT_NOT_FOUND");
+  if (mode === 'balance_total' && model.output_method !== 'wallet') {
+    throw new VaultLedgerError("残高合計方式は抽出方法がえらべるPayのカードだけ使えます", 409, "BALANCE_TOTAL_REQUIRES_WALLET");
+  }
+  const occurredAt = now();
+  const statements = [];
+  if (mode === 'balance_total') {
+    // Cards assigned before assigned_amount existed get the stored judged
+    // balance frozen now; already-frozen amounts are never overwritten.
+    statements.push(env.DB.prepare(`UPDATE item_campaign_assignments SET assigned_amount=(
+      SELECT ${ASSIGNED_AMOUNT_SQL} FROM items i WHERE i.id=item_campaign_assignments.item_id)
+      WHERE product_id=? AND assigned_amount IS NULL`).bind(productId));
+  }
+  statements.push(env.DB.prepare(
+    "UPDATE ledger_products SET pricing_mode=?,balance_total_auto=0,updated_at=? WHERE product_id=?")
+    .bind(mode, occurredAt, productId));
+  statements.push(refreshProductRevenueStatement(env.DB, productId, occurredAt));
+  await env.DB.batch(statements);
+  if (mode === 'balance_total') {
+    const known = await env.DB.prepare(`SELECT COUNT(*) count FROM item_campaign_assignments a
+      JOIN items i ON i.id=a.item_id
+      WHERE a.product_id=? AND i.status='active' AND a.assigned_amount IS NOT NULL`).bind(productId).first();
+    if (!Number(known?.count)) {
+      // Nothing could be judged: revert instead of zeroing the revenue.
+      await env.DB.batch([
+        env.DB.prepare("UPDATE ledger_products SET pricing_mode=?,updated_at=? WHERE product_id=?")
+          .bind(model.pricing_mode, now(), productId),
+        refreshProductRevenueStatement(env.DB, productId, now())
+      ]);
+      throw new VaultLedgerError("残高を判定できるURLがありません", 409, "NO_JUDGED_BALANCE");
+    }
+  }
+  return { product_id: productId, pricing_mode: mode };
+}
+
+export async function amountBreakdown(env, productId) {
+  const model = await env.DB.prepare(`SELECT product_id,product_name,pricing_mode,output_method
+    FROM ledger_products WHERE product_id=?`).bind(productId).first();
+  if (!model) throw new VaultLedgerError("当選カードが見つかりません", 404, "PRODUCT_NOT_FOUND");
+  const rows = await env.DB.prepare(`SELECT a.assigned_amount amount,COUNT(*) count,
+      COALESCE(SUM(CASE WHEN a.exported_at IS NOT NULL THEN 1 ELSE 0 END),0) exported_count,
+      COALESCE(SUM(CASE WHEN a.exported_at IS NULL THEN 1 ELSE 0 END),0) unexported_count
+    FROM item_campaign_assignments a JOIN items i ON i.id=a.item_id
+    WHERE a.product_id=? AND i.status='active'
+    GROUP BY a.assigned_amount
+    ORDER BY CASE WHEN a.assigned_amount IS NULL THEN 1 ELSE 0 END,a.assigned_amount DESC`)
+    .bind(productId).all();
+  const breakdown = (rows.results || []).map(row => ({
+    amount: row.amount === null ? null : Number(row.amount),
+    count: Number(row.count),
+    subtotal: row.amount === null ? null : Number(row.amount) * Number(row.count),
+    exported_count: Number(row.exported_count),
+    unexported_count: Number(row.unexported_count)
+  }));
+  return {
+    product_id: productId,
+    pricing_mode: model.pricing_mode,
+    total_count: breakdown.reduce((sum, row) => sum + row.count, 0),
+    total_amount: breakdown.reduce((sum, row) => sum + (row.subtotal || 0), 0),
+    unknown_count: breakdown.find(row => row.amount === null)?.count || 0,
+    breakdown
+  };
+}
+
 export async function setUnitPrice(env, productId, value) {
   const unitPrice = value;
   if (typeof unitPrice !== 'number' || !Number.isSafeInteger(unitPrice) || unitPrice < 0) {
     throw new VaultLedgerError("単価は0円以上の整数で入力してください", 400, "INVALID_UNIT_PRICE");
   }
-  const model = await env.DB.prepare("SELECT product_id FROM ledger_products WHERE product_id=?").bind(productId).first();
+  const model = await env.DB.prepare("SELECT product_id,pricing_mode FROM ledger_products WHERE product_id=?").bind(productId).first();
   if (!model) throw new VaultLedgerError("当選カードが見つかりません", 404, "PRODUCT_NOT_FOUND");
+  if (model.pricing_mode === 'balance_total') {
+    throw new VaultLedgerError("残高合計方式では単価を使いません", 409, "BALANCE_TOTAL_PRICING");
+  }
   const occurredAt = now();
   await env.DB.batch([
     env.DB.prepare("UPDATE ledger_products SET unit_price=?,updated_at=? WHERE product_id=?").bind(unitPrice, occurredAt, productId),
     refreshProductRevenueStatement(env.DB, productId, occurredAt)
   ]);
-  const rows = await env.DB.prepare(`SELECT month,winner_count,unit_price,amount,source_revision,sync_status,finalized_at
+  const rows = await env.DB.prepare(`SELECT month,winner_count,pricing_mode,unit_price,unknown_count,amount,source_revision,sync_status,finalized_at
     FROM product_monthly_revenue WHERE product_id=? ORDER BY month`).bind(productId).all();
   return { product_id: productId, unit_price: unitPrice, months: rows.results || [] };
 }
@@ -598,10 +736,10 @@ async function revenueFailure(env, row, error) {
 export async function processRevenueOutbox(env, options = {}) {
   const limit = Math.min(50, Math.max(1, Number(options.limit || 20)));
   const due = options.productId
-    ? await env.DB.prepare(`SELECT * FROM product_monthly_revenue WHERE product_id=? AND unit_price IS NOT NULL
+    ? await env.DB.prepare(`SELECT * FROM product_monthly_revenue WHERE product_id=? AND amount IS NOT NULL
         AND (sync_status='pending' OR (sync_status='failed' AND next_attempt_at IS NOT NULL AND next_attempt_at<=?))
         ORDER BY month LIMIT ?`).bind(options.productId,now(),limit).all()
-    : await env.DB.prepare(`SELECT * FROM product_monthly_revenue WHERE unit_price IS NOT NULL
+    : await env.DB.prepare(`SELECT * FROM product_monthly_revenue WHERE amount IS NOT NULL
         AND (sync_status='pending' OR (sync_status='failed' AND next_attempt_at IS NOT NULL AND next_attempt_at<=?))
         ORDER BY updated_at LIMIT ?`).bind(now(),limit).all();
   const results=[];
@@ -609,7 +747,9 @@ export async function processRevenueOutbox(env, options = {}) {
     const sourceRecordId=`revenue:${row.month}:${row.product_id}`;
     const payload={source_system:SOURCE_SYSTEM,source_record_id:sourceRecordId,source_revision:Number(row.source_revision),
       occurred_at:row.updated_at,data:{month:row.month,campaign_id:row.campaign_id,product_id:row.product_id,
-        winner_count:Number(row.winner_count),unit_price:Number(row.unit_price),amount:Number(row.amount)}};
+        winner_count:Number(row.winner_count),pricing_mode:row.pricing_mode || 'unit_price',
+        unit_price:row.unit_price === null ? null : Number(row.unit_price),
+        unknown_count:Number(row.unknown_count || 0),amount:Number(row.amount)}};
     try {
       const response=await callLedger(env,"vault","/api/v1/revenue/products/sync",{method:"POST",body:payload});
       await env.DB.prepare(`UPDATE product_monthly_revenue SET sync_status='sent',attempts=attempts+1,next_attempt_at=NULL,

@@ -25,7 +25,7 @@ import { backfillCokeOnCodes } from "./cokeon-duplicates.js";
 import {
   VaultLedgerError, assignCardToCampaign, assignmentPreview, reassignmentPreview, reassignWinningProduct, closeCampaign, closePreview,
   enrichCards, getRevenueSummary, outboxStatus, processOutbox, processRevenueOutbox, refreshCampaigns, retryOutbox,
-  setUnitPrice, startCorrection
+  setUnitPrice, setPricingMode, amountBreakdown, startCorrection
 } from "./ledger.js";
 import {
   cancelExportBatch, completeExportBatch, completeExportItem, getExportBatch,
@@ -33,7 +33,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.11.0";
+const VERSION = "0.12.0";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -1317,7 +1317,20 @@ export default {
       const outputMethodRoute = url.pathname.match(/^\/api\/products\/([0-9a-f-]+)\/output-method$/i);
       if (outputMethodRoute && request.method === "POST") {
         const body = await request.json().catch(() => ({}));
-        return json({ ok: true, ...await setOutputMethod(env, outputMethodRoute[1], String(body.output_method || "")) });
+        const result = await setOutputMethod(env, outputMethodRoute[1], String(body.output_method || ""));
+        await processRevenueOutbox(env, { productId: outputMethodRoute[1] });
+        return json({ ok: true, ...result });
+      }
+      const pricingModeRoute = url.pathname.match(/^\/api\/products\/([0-9a-f-]+)\/pricing-mode$/i);
+      if (pricingModeRoute && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const result = await setPricingMode(env, pricingModeRoute[1], String(body.pricing_mode || ""));
+        await processRevenueOutbox(env, { productId: pricingModeRoute[1] });
+        return json({ ok: true, ...result });
+      }
+      const breakdownRoute = url.pathname.match(/^\/api\/products\/([0-9a-f-]+)\/amount-breakdown$/i);
+      if (breakdownRoute && request.method === "GET") {
+        return json({ ok: true, ...await amountBreakdown(env, breakdownRoute[1]) });
       }
       const unitPriceRoute = url.pathname.match(/^\/api\/products\/([0-9a-f-]+)\/unit-price$/i);
       if (unitPriceRoute && request.method === "POST") {

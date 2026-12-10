@@ -278,7 +278,15 @@
     <button id="saveFolderVisibility" class="secondary" type="button">表示フォルダを保存</button>
   </section>
   <section class="name-setting"><button id="editWinningName" type="button" class="secondary">表示名を変更（14文字以内）</button></section>
-  <section class="price-setting">
+  <section class="price-setting" id="pricingModeSetting">
+    <h3 class="method-heading">金額方式</h3>
+    <div class="pricing-mode-grid">
+      <button data-pricing-mode="unit_price" type="button" class="secondary">単価×個数</button>
+      <button data-pricing-mode="balance_total" type="button" class="secondary">残高合計</button>
+    </div>
+    <small id="pricingModeHelp">残高合計は、振り分け時に判定した1件ごとの残高を固定して合計します。抽出後は金額が変わりません。</small>
+  </section>
+  <section class="price-setting" id="unitPriceSetting">
     <label for="unitPriceInput">商品単価（1件あたり・円）</label>
     <div><input id="unitPriceInput" type="number" min="0" step="1" inputmode="numeric" placeholder="例：150"><button id="saveUnitPrice" class="secondary" type="button">単価を保存</button></div>
     <small id="unitPriceHelp">未設定の月は0円として確定せず、「単価未設定」と表示します。</small>
@@ -292,6 +300,13 @@
     <button data-output-method="text_single">文字列</button>
   </div>
   <p id="outputMethodMessage" class="result" aria-live="polite"></p>
+</dialog>
+
+<dialog id="amountBreakdownDialog" aria-labelledby="amountBreakdownTitle">
+  <div class="dialog-head"><div><small>残高合計の内訳</small><h2 id="amountBreakdownTitle">内訳</h2></div><button id="amountBreakdownClose" class="secondary" type="button">閉じる</button></div>
+  <div id="amountBreakdownContext" class="product-context"></div>
+  <div id="amountBreakdownList" class="amount-breakdown-list"></div>
+  <p id="amountBreakdownMessage" class="result" role="status"></p>
 </dialog>
 
 <dialog id="unexportedContentsDialog" aria-labelledby="unexportedContentsTitle">

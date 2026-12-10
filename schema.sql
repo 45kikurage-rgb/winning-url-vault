@@ -178,6 +178,8 @@ CREATE TABLE IF NOT EXISTS ledger_products (
   output_method TEXT NOT NULL DEFAULT 'unset' CHECK(output_method IN ('unset','normal','cokeon','wallet','paypay','text_single')),
   show_in_permanent INTEGER NOT NULL DEFAULT 0 CHECK(show_in_permanent IN (0,1)),
   unit_price INTEGER CHECK(unit_price IS NULL OR (typeof(unit_price)='integer' AND unit_price BETWEEN 0 AND 9007199254740991)),
+  pricing_mode TEXT NOT NULL DEFAULT 'unit_price' CHECK(pricing_mode IN ('unit_price','balance_total')),
+  balance_total_auto INTEGER NOT NULL DEFAULT 1 CHECK(balance_total_auto IN (0,1)),
   is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1)),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -192,6 +194,7 @@ CREATE TABLE IF NOT EXISTS item_campaign_assignments (
   campaign_id TEXT NOT NULL,
   product_id TEXT NOT NULL,
   assigned_at TEXT NOT NULL,
+  assigned_amount INTEGER CHECK(assigned_amount IS NULL OR (typeof(assigned_amount)='integer' AND assigned_amount BETWEEN 0 AND 9007199254740991)),
   exported_at TEXT,
   export_method TEXT,
   export_batch_id TEXT,
@@ -247,9 +250,15 @@ CREATE TABLE IF NOT EXISTS product_monthly_revenue (
   campaign_id TEXT NOT NULL,
   product_id TEXT NOT NULL,
   winner_count INTEGER NOT NULL CHECK(winner_count BETWEEN 0 AND 9007199254740991),
+  pricing_mode TEXT NOT NULL DEFAULT 'unit_price' CHECK(pricing_mode IN ('unit_price','balance_total')),
   unit_price INTEGER CHECK(unit_price IS NULL OR unit_price BETWEEN 0 AND 9007199254740991),
-  amount INTEGER CHECK((unit_price IS NULL AND amount IS NULL) OR
-    (unit_price IS NOT NULL AND typeof(amount)='integer' AND amount BETWEEN 0 AND 9007199254740991 AND amount=winner_count*unit_price)),
+  unknown_count INTEGER NOT NULL DEFAULT 0 CHECK(unknown_count BETWEEN 0 AND winner_count),
+  amount INTEGER CHECK(
+    (pricing_mode='unit_price' AND unit_price IS NULL AND amount IS NULL AND unknown_count=0)
+    OR (pricing_mode='unit_price' AND unit_price IS NOT NULL AND typeof(amount)='integer'
+      AND amount BETWEEN 0 AND 9007199254740991 AND amount=winner_count*unit_price AND unknown_count=0)
+    OR (pricing_mode='balance_total' AND unit_price IS NULL AND typeof(amount)='integer'
+      AND amount BETWEEN 0 AND 9007199254740991)),
   source_revision INTEGER NOT NULL DEFAULT 0 CHECK(source_revision BETWEEN 0 AND 9007199254740991),
   sync_status TEXT NOT NULL DEFAULT 'unset' CHECK(sync_status IN ('unset','pending','sent','failed')),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),

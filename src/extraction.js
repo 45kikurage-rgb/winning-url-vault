@@ -1,4 +1,4 @@
-import { VaultLedgerError } from "./ledger.js";
+import { VaultLedgerError, applyOutputMethodPricing } from "./ledger.js";
 import { lawsonLoginUrl } from "./lawson-url.js";
 
 const METHODS = new Set(["unset", "normal", "cokeon", "wallet", "paypay", "text_single"]);
@@ -48,8 +48,10 @@ export async function listWinningLists(env) {
   const currentMonth = `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, "0")}`;
   const rows = await env.DB.prepare(`SELECT p.product_id,p.campaign_id,p.product_name,p.redemption_place,p.product_spec,
     COALESCE(NULLIF(TRIM(pm.display_name),''),p.product_name) display_name,pm.required_conditions,
-    p.valid_until,p.output_method,p.show_in_permanent,p.unit_price,p.assigned_at,COALESCE(us.manual_finished,0) manual_finished,c.campaign_name,c.lottery_start_date,c.status campaign_status,
+    p.valid_until,p.output_method,p.show_in_permanent,p.unit_price,p.pricing_mode,p.assigned_at,COALESCE(us.manual_finished,0) manual_finished,c.campaign_name,c.lottery_start_date,c.status campaign_status,
     r.month revenue_month,r.winner_count revenue_winner_count,r.amount current_month_revenue,r.sync_status revenue_sync_status,
+    COALESCE(SUM(a.assigned_amount),0) balance_total_amount,
+    COALESCE(SUM(CASE WHEN a.assigned_amount IS NULL THEN 1 ELSE 0 END),0) balance_unknown_count,
     COUNT(a.item_id) total_count,
     COALESCE(SUM(CASE WHEN a.exported_at IS NULL THEN 1 ELSE 0 END),0) raw_unexported_count,
     COALESCE(SUM(CASE WHEN a.exported_at IS NOT NULL THEN 1 ELSE 0 END),0) exported_count,
@@ -161,7 +163,8 @@ export async function setOutputMethod(env, productId, method) {
   if (pending) throw new VaultLedgerError("進行中の一括抽出を完了またはキャンセルしてください", 409, "EXPORT_BATCH_PENDING", { batch_id: pending.id });
   await env.DB.prepare("UPDATE ledger_products SET output_method=?,updated_at=? WHERE product_id=?")
     .bind(method, now(), productId).run();
-  return { product_id: productId, output_method: method };
+  const pricingMode = await applyOutputMethodPricing(env, productId, method);
+  return { product_id: productId, output_method: method, pricing_mode: pricingMode };
 }
 
 async function eligibleItems(env, model, order = "received", paypayKind = "") {
