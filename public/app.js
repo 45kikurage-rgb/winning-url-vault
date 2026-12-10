@@ -739,6 +739,7 @@ function winningCardHtml(item) {
     <div class="product-body"><div class="product-meta"><span class="product-spec-place">${esc(item.product_spec || '規格未設定')}／${esc(item.redemption_place || '引換先未取得')}</span><span>${esc(expiryLabel(item,winningView.relativeDates))}</span>${item.show_in_permanent ? '<span>常設</span>' : ''}</div>
     <div class="product-controls"><small class="product-method">${esc(methodLabel(item.output_method))}</small><div class="product-actions"><button class="extract-button${remaining > 999 ? ' wide-count' : ''}" data-export-product="${id}" ${unset || remaining === 0 ? 'disabled' : ''}><span>未抽出</span><strong>${remaining.toLocaleString()}</strong><span>件</span></button><button class="secondary copy-all-button" data-copy-all-product="${id}" ${Number(item.total_count || 0) === 0 ? "disabled" : ""} title="抽出済みも含めて全件コピー">全件再コピー</button><button class="secondary product-settings" data-method-product="${id}" aria-label="${esc(name)}の設定">設定</button></div></div></div>
     ${item.manual_finished && item.campaign_status !== 'closed' ? '<div class="product-notes">手動で終了済みへ移動</div>' : ''}${reasons.length ? `<div class="product-notes">${esc(reasons.join(' / '))}</div>` : ''}
+    ${item.pricing_mode === 'balance_total' ? `<div class="product-balance"><span>合計額</span><strong>${Number(item.balance_total_amount || 0).toLocaleString()}円</strong>${Number(item.balance_unknown_count) > 0 ? `<span>金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件</span>` : ''}<button class="secondary" data-amount-breakdown="${id}">内訳</button></div>` : ''}
     ${isEraberuPay(item) ? `<div class="product-recheck"><span data-balance-message="${id}" role="status">${esc(recheck?.message || '再解析は設定から')}</span>${recheck?.running ? `<button class="secondary" data-stop-recheck="${id}">再解析を中断</button>` : ''}</div>` : ''}`;
 }
 
@@ -860,6 +861,7 @@ function bindWinningControls() {
   document.querySelectorAll("[data-reassign-product]").forEach(button => button.onclick = () => openReassignment(button.dataset.reassignProduct));
   document.querySelectorAll("[data-export-product]").forEach(button => button.onclick = () => openExportAction(button.dataset.exportProduct));
   document.querySelectorAll("[data-copy-all-product]").forEach(button => button.onclick = () => openCopyAllDialog(button.dataset.copyAllProduct));
+  document.querySelectorAll("[data-amount-breakdown]").forEach(button => button.onclick = () => openAmountBreakdown(button.dataset.amountBreakdown));
   document.querySelectorAll("[data-stop-recheck]").forEach(button => button.onclick = () => { const progress=balanceRechecks.get(button.dataset.stopRecheck); if (progress) { progress.stopRequested=true; button.disabled=true; button.textContent="応答後に中断します"; } });
 }
 
@@ -918,6 +920,27 @@ async function confirmReassignment(){
   }
 }
 
+async function openAmountBreakdown(productId) {
+  const item = winningProduct(productId);
+  if (!item) return;
+  $('amountBreakdownTitle').textContent = `${displayLabel('winning',item.product_id,item.display_name || item.product_name)} の内訳`;
+  $('amountBreakdownContext').textContent = productContext(item);
+  $('amountBreakdownList').replaceChildren();
+  $('amountBreakdownMessage').textContent = '読み込み中…';
+  $('amountBreakdownDialog').showModal();
+  try {
+    const result = await api(`/api/products/${productId}/amount-breakdown`);
+    if (!$('amountBreakdownDialog').open) return;
+    $('amountBreakdownList').innerHTML = result.breakdown.map(row => row.amount === null
+      ? `<div class="amount-breakdown-row"><span>金額未取得</span><strong>${row.count.toLocaleString()}件</strong><small>未抽出 ${row.unexported_count.toLocaleString()}件</small><small>抽出済み ${row.exported_count.toLocaleString()}件</small></div>`
+      : `<div class="amount-breakdown-row"><span>${row.amount.toLocaleString()}円 × ${row.count.toLocaleString()}件</span><strong>${row.subtotal.toLocaleString()}円</strong><small>未抽出 ${row.unexported_count.toLocaleString()}件</small><small>抽出済み ${row.exported_count.toLocaleString()}件</small></div>`).join('')
+      + `<div class="amount-breakdown-row total"><span>合計 ${result.total_count.toLocaleString()}件</span><strong>${result.total_amount.toLocaleString()}円</strong>${result.unknown_count ? `<small>金額未取得 ${result.unknown_count.toLocaleString()}件は含みません</small>` : ''}</div>`;
+    $('amountBreakdownMessage').textContent = '';
+  } catch (error) {
+    $('amountBreakdownMessage').textContent = error.message;
+  }
+}
+
 function updateBalanceRecheck(productId, update) {
   const progress = { ...balanceRechecks.get(productId), ...update };
   balanceRechecks.set(productId, progress);
@@ -971,8 +994,19 @@ function updateOutputSettings() {
   $('settingsMoveFinished').disabled = item.campaign_status === 'closed';
   $('settingsMoveFinished').textContent = item.campaign_status === 'closed' ? 'CP終了済み' : item.manual_finished ? '通常の一覧へ戻す' : '終了済みへ移動';
   $('settingsMoveFinishedHelp').textContent = item.campaign_status === 'closed' ? 'CP全体が終了済みです。変更はCP連携の訂正手続きから行います。' : 'この商品の一覧上の移動です。CP全体の終了確定はCP連携で行います。';
-  const price = item.unit_price == null ? '単価未設定' : `単価 ${Number(item.unit_price).toLocaleString()}円`;
-  $('outputMethodRevenue').textContent = `${price} / ${item.revenue_month || '当月'}収益 ${item.unit_price == null ? '—（単価未設定）' : item.current_month_revenue == null ? '未取得' : `${Number(item.current_month_revenue).toLocaleString()}円`}（収益月は受信月基準） / 現在の方式：${methodLabel(item.output_method)}`;
+  const balanceTotal = item.pricing_mode === 'balance_total';
+  const price = balanceTotal ? `残高合計 ${Number(item.balance_total_amount || 0).toLocaleString()}円${Number(item.balance_unknown_count) > 0 ? `（金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件）` : ''}`
+    : item.unit_price == null ? '単価未設定' : `単価 ${Number(item.unit_price).toLocaleString()}円`;
+  $('outputMethodRevenue').textContent = `${price} / ${item.revenue_month || '当月'}収益 ${!balanceTotal && item.unit_price == null ? '—（単価未設定）' : item.current_month_revenue == null ? '未取得' : `${Number(item.current_month_revenue).toLocaleString()}円`}（収益月は受信月基準） / 現在の方式：${methodLabel(item.output_method)}`;
+  document.querySelectorAll('[data-pricing-mode]').forEach(button => {
+    const active = button.dataset.pricingMode === (item.pricing_mode || 'unit_price');
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = active || (button.dataset.pricingMode === 'balance_total' && item.output_method !== 'wallet');
+  });
+  $('pricingModeHelp').textContent = item.output_method !== 'wallet'
+    ? '残高合計は、抽出方法がえらべるPayのカードだけ使えます。'
+    : '残高合計は、振り分け時に判定した1件ごとの残高を固定して合計します。抽出後は金額が変わりません。';
+  $('unitPriceSetting').classList.toggle('hidden', balanceTotal);
   $('settingsReassign').disabled = !['active','closing','correcting'].includes(item.campaign_status);
   $('settingsReassignHelp').textContent = $('settingsReassign').disabled ? '終了済みの変更はCP連携の訂正手続きから行ってください。状態未取得の場合は再読み込みしてください。' : '';
   $('settingsRecheckSection').classList.toggle('hidden',!isEraberuPay(item));
@@ -1078,6 +1112,19 @@ async function saveUnitPrice() {
     await Promise.all([loadWinningLists(), loadRevenueSummary()]);
   } catch (error) { $("outputMethodMessage").textContent = error.message; }
   finally { $("saveUnitPrice").disabled = false; }
+}
+
+async function savePricingMode(mode) {
+  if (!state.outputProductId) return;
+  document.querySelectorAll('[data-pricing-mode]').forEach(button => button.disabled = true);
+  $('outputMethodMessage').textContent = '金額方式を保存中…';
+  try {
+    await api(`/api/products/${state.outputProductId}/pricing-mode`, {
+      method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pricing_mode:mode})
+    });
+    $('outputMethodMessage').textContent = mode === 'balance_total' ? '残高合計方式にしました' : '単価×個数方式に戻しました';
+    await Promise.all([loadWinningLists(), loadRevenueSummary()]);
+  } catch (error) { $('outputMethodMessage').textContent = error.message; updateOutputSettings(); }
 }
 
 let outputMethodSaving = false;
@@ -2384,6 +2431,8 @@ $("reassignCampaign").onchange = loadReassignmentPreview;
 $("reassignConfirm").onclick = confirmReassignment;
 $("saveFolderVisibility").onclick = saveFolderVisibility;
 $("saveUnitPrice").onclick = saveUnitPrice;
+document.querySelectorAll('[data-pricing-mode]').forEach(button => button.onclick = () => savePricingMode(button.dataset.pricingMode));
+$('amountBreakdownClose').onclick = () => $('amountBreakdownDialog').close();
 $("outputMethodDialog").addEventListener("click", event => {
   const button = event.target.closest("[data-output-method]");
   if (button) saveOutputMethod(button.dataset.outputMethod);

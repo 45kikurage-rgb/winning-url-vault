@@ -19,7 +19,9 @@ export function attentionReasons(item) {
   const reasons = [];
   if (!item.output_method || item.output_method === 'unset') reasons.push('方式未設定');
   if (Number(item.unmatched_count) > 0) reasons.push(`対象外 ${Number(item.unmatched_count).toLocaleString()}件`);
-  if (item.unit_price == null) reasons.push('単価未設定');
+  if (item.pricing_mode === 'balance_total') {
+    if (Number(item.balance_unknown_count) > 0) reasons.push(`金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件`);
+  } else if (item.unit_price == null) reasons.push('単価未設定');
   if (item.campaign_status === 'closing') reasons.push('終了確認待ち');
   else if (item.campaign_status === 'correcting') reasons.push('訂正中');
   else if (!['active','closed'].includes(item.campaign_status)) reasons.push('状態未取得');
