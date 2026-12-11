@@ -733,6 +733,74 @@ test("当選カードごとに抽出方法を設定し、一括確定・取消�
   assert.equal(Number(lists.products[0].exported_count), 1);
 });
 
+test("えらべるPayは100件上限で抽出でき、未抽出が100件未満なら全件を抽出する", async t => {
+  const { mf, analyzer, worker, DB } = await createRuntime();
+  t.after(() => cleanup(mf, analyzer));
+  await request(worker, "/api/ledger/campaigns");
+  const card = await createConfirmedCard(worker, "export-limit");
+  const assigned = await request(worker, `/api/cards/${card.id}/assign`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ campaign_id: "campaign-active-a" })
+  });
+  const records = Array.from({ length: 150 }, (_, index) => ({
+    id: crypto.randomUUID(), value: `https://wallet.example.test/limit-${index}`,
+    received_at: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString()
+  }));
+  for (let start = 0; start < records.length; start += 40) {
+    const group = records.slice(start, start + 40);
+    await DB.batch(group.flatMap(item => [
+      DB.prepare(`INSERT INTO items(id,value,canonical_value,value_type,card_id,status,received_at)
+        VALUES (?,?,?,?,?,'active',?)`).bind(item.id, item.value, item.value, "url", card.id, item.received_at),
+      DB.prepare(`INSERT INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at,assigned_amount)
+        VALUES (?,?,?,?,?)`).bind(item.id, "campaign-active-a", assigned.product_id, "2026-12-01T00:00:00.000Z", 100)
+    ]));
+  }
+  await request(worker, `/api/products/${assigned.product_id}/output-method`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ output_method: "wallet" })
+  });
+
+  // 101件以上の上限指定は拒否する
+  const tooMany = await worker.fetch(`https://vault.test/api/products/${assigned.product_id}/export-batches`, {
+    method: "POST", headers: { "content-type": "application/json", cookie: authCookies.get(worker) },
+    body: JSON.stringify({ limit: 101 })
+  });
+  assert.equal(tooMany.status, 400);
+
+  const batch = await request(worker, `/api/products/${assigned.product_id}/export-batches`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ copy_order: "received", limit: 100 })
+  });
+  assert.equal(batch.batch.count, 100);
+  assert.equal(batch.batch.items.length, 100);
+  assert.equal(batch.batch.items[0].value, "https://wallet.example.test/limit-0");
+  assert.equal(batch.batch.items[99].value, "https://wallet.example.test/limit-99");
+  const completed = await request(worker, `/api/export-batches/${batch.batch.id}/complete`, { method: "POST" });
+  assert.equal(completed.changed_count, 100);
+  let list = (await request(worker, "/api/winning-lists")).products[0];
+  assert.equal(Number(list.unexported_count), 51); // 挿入150件＋元の1件
+  assert.equal(Number(list.exported_count), 100);
+
+  // 未抽出51件でも100件抽出で全件取れる
+  const rest = await request(worker, `/api/products/${assigned.product_id}/export-batches`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ copy_order: "received", limit: 100 })
+  });
+  assert.equal(rest.batch.count, 51);
+  await request(worker, `/api/export-batches/${rest.batch.id}`, { method: "DELETE" });
+
+  // えらべるPay以外では件数上限付き抽出を拒否する
+  await request(worker, `/api/products/${assigned.product_id}/output-method`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ output_method: "normal" })
+  });
+  const notWallet = await worker.fetch(`https://vault.test/api/products/${assigned.product_id}/export-batches`, {
+    method: "POST", headers: { "content-type": "application/json", cookie: authCookies.get(worker) },
+    body: JSON.stringify({ limit: 100 })
+  });
+  assert.equal(notWallet.status, 400);
+});
+
 test("JSTの2026-10以降だけを商品月収益へ集約し、抽出状態と分離して単価変更を再計算する", async t => {
   const { mf, analyzer, worker, DB } = await createRuntime();
   t.after(() => cleanup(mf, analyzer));

@@ -1175,6 +1175,14 @@ function openExportAction(productId) {
   } else {
     $("paypayKindChooser").classList.add("hidden");
     $("exportActionGrid").classList.remove("hidden");
+    const remaining = Number(item.unexported_count || 0);
+    const bulk100 = $("exportBulk100");
+    if (item.output_method === "wallet" && remaining > 0) {
+      bulk100.textContent = `${Math.min(100, remaining).toLocaleString()}件抽出（未抽出${remaining.toLocaleString()}件）`;
+      bulk100.classList.remove("hidden");
+    } else {
+      bulk100.classList.add("hidden");
+    }
   }
   $("exportActionDialog").showModal();
 }
@@ -1187,6 +1195,7 @@ function selectPaypayKind(kind) {
   const count = Number(kind === "url" ? item.paypay_url_unexported_count : item.paypay_code_unexported_count) || 0;
   $("exportActionSummary").innerHTML = `${esc(label)}<strong>${count.toLocaleString()}件</strong><small>未抽出</small>`;
   $("exportActionMessage").textContent = "";
+  $("exportBulk100").classList.add("hidden");
   $("exportActionGrid").classList.remove("hidden");
 }
 
@@ -1285,7 +1294,7 @@ function showExportBatch(batch) {
   if (!$("exportBatchDialog").open) $("exportBatchDialog").showModal();
 }
 
-async function startBulkExport(order = "received") {
+async function startBulkExport(order = "received", limit = null) {
   const productId = state.exportProductId;
   if (!productId) return;
   $("exportActionDialog").close();
@@ -1293,7 +1302,8 @@ async function startBulkExport(order = "received") {
   try {
     result = await api(`/api/products/${productId}/export-batches`, {
       method:"POST", headers:{ "content-type":"application/json" },
-      body:JSON.stringify({ copy_order:order, paypay_kind:state.exportPaypayKind || undefined })
+      body:JSON.stringify({ copy_order:order, paypay_kind:state.exportPaypayKind || undefined,
+        limit: limit || undefined })
     });
     await writeClipboard(batchText(result.batch));
     showExportBatch(result.batch);
@@ -2463,6 +2473,7 @@ $("paypayKindChooser").addEventListener("click", event => {
 });
 $("exportOneByOne").onclick = openSingleExport;
 $("exportBulk").onclick = () => startBulkExport("received");
+$("exportBulk100").onclick = () => startBulkExport("received", 100);
 $("exportBulkAsc").onclick = () => startBulkExport("asc");
 $("exportBatchAgain").onclick = async () => {
   if (!state.exportBatch) return;

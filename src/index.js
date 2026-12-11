@@ -1343,7 +1343,7 @@ export default {
       if (startBatchRoute && request.method === "POST") {
         const body = await request.json().catch(() => ({}));
         return json({ ok: true, ...await startExportBatch(env, startBatchRoute[1], String(body.copy_order || "received"),
-          String(body.paypay_kind || "")) }, 201);
+          String(body.paypay_kind || ""), body.limit ?? null) }, 201);
       }
       const nextExportRoute = url.pathname.match(/^\/api\/products\/([0-9a-f-]+)\/export-next$/i);
       if (nextExportRoute && request.method === "GET") {
