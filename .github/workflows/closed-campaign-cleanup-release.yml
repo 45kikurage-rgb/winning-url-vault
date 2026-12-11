@@ -1,0 +1,94 @@
+name: Release closed-campaign cleanup v0.14.0
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/closed-campaign-cleanup-release.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winning-url-vault-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 02100d2235d6f7d7f893b4217b58b902
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Require exact main commit CI success (no duplicate test suite)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,os,time,urllib.request
+          url=f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/ci.yml/runs?head_sha={os.environ['GITHUB_SHA']}"
+          for _ in range(48):
+              req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
+              runs=json.load(urllib.request.urlopen(req))['workflow_runs']
+              matches=[r for r in runs if r['head_sha']==os.environ['GITHUB_SHA'] and r['event']=='push']
+              if matches and matches[0]['status']=='completed':
+                  assert matches[0]['conclusion']=='success','CI_FAILED'
+                  print('Exact main commit CI passed');break
+              time.sleep(5)
+          else:raise SystemExit('CI_TIMEOUT')
+          PY
+      - name: Check the closed-campaign cleanup markers are in the release source
+        run: |
+          grep -q 'campaign-cleanup' src/index.js
+          grep -q 'UNEXPORTED_ITEMS_REMAIN' src/ledger.js
+          grep -q 'item_tombstones' migrations/0019_closed_campaign_cleanup.sql
+          grep -q '"version": "0.14.0"' package.json
+          grep -q 'const VERSION = "0.14.0"' src/index.js
+          echo 'Closed-campaign cleanup markers present'
+      - name: Apply D1 migration 0019
+        run: npx wrangler d1 migrations apply winning-url-vault --remote
+      - name: Deploy the Worker using the existing storage
+        run: npx wrangler deploy --keep-vars --message "Closed-campaign cleanup v0.14.0 ${GITHUB_SHA}"
+      - name: Verify published assets match the release source
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const origin = 'https://winning-url-vault.45kikurage.workers.dev';
+          const manifest = JSON.parse(readFileSync('public/manifest.webmanifest','utf8'));
+          const paths = ['/app.js', '/styles.css', '/index.html', '/sw.js', '/manifest.webmanifest', '/manifest.json',
+            ...manifest.icons.map(icon=>icon.src)];
+          for (const path of paths) {
+            const url = new URL(path, origin);
+            assert.equal(url.origin, origin);
+            const expected = readFileSync('public'+url.pathname);
+            let matched = false;
+            for (let attempt = 0; attempt < 6 && !matched; attempt++) {
+              try {
+                const res = await fetch(url, {cache:'no-store', signal:AbortSignal.timeout(10000)});
+                matched = res.ok && Buffer.from(await res.arrayBuffer()).equals(expected);
+              } catch {}
+              if (!matched && attempt < 5) await new Promise(resolve=>setTimeout(resolve,3000));
+            }
+            assert(matched, 'Production asset mismatch: '+url.pathname);
+            console.log('Verified production asset: '+url.pathname);
+          }
+          let statusChecked = false;
+          for (let attempt = 0; attempt < 6 && !statusChecked; attempt++) {
+            try {
+              const res = await fetch(origin + '/api/status', {cache:'no-store', signal:AbortSignal.timeout(10000)});
+              statusChecked = res.status === 401;
+            } catch {}
+            if (!statusChecked && attempt < 5) await new Promise(resolve=>setTimeout(resolve,3000));
+          }
+          assert(statusChecked, 'Production /api/status does not answer with the auth gate');
+          console.log('Production Worker is answering behind the auth gate');
+          JS
