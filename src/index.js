@@ -21,6 +21,7 @@ import {
   normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson, stripAnalysisImages
 } from "./core.js";
 import { cleanupAnalysisImages } from "./analysis-cleanup.js";
+import { deleteClosedCampaignData, finalizeRevenueMonths, tombstonedCanonicals } from "./campaign-cleanup.js";
 import { backfillCokeOnCodes } from "./cokeon-duplicates.js";
 import {
   VaultLedgerError, assignCardToCampaign, assignmentPreview, reassignmentPreview, reassignWinningProduct, closeCampaign, closePreview,
@@ -33,7 +34,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.12.0";
+const VERSION = "0.14.0";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -332,6 +333,11 @@ async function findExistingCanonicals(env, values) {
     const rows = await env.DB.prepare(`SELECT canonical_value FROM items WHERE canonical_value IN (${placeholders})`)
       .bind(...chunk).all();
     for (const row of rows.results || []) existing.add(row.canonical_value);
+  }
+  // Items deleted by the closed-campaign cleanup leave a canonical hash
+  // tombstone; a resubmitted value is still a duplicate.
+  for (const value of await tombstonedCanonicals(env, values.filter(value => !existing.has(value)))) {
+    existing.add(value);
   }
   return existing;
 }
@@ -1488,6 +1494,12 @@ export default {
       // so duplicate checks resolve through the code index. Same rules:
       // a failure here retries on the next run.
       try { await backfillCokeOnCodes(env); } catch {}
+      // Finalize revenue months past their following month-end, then
+      // delete item data of campaigns closed 60+ days ago whose revenue
+      // is finalized. Both are small indexed updates; failures retry on
+      // the next run and must not affect the recovery work above.
+      try { await finalizeRevenueMonths(env); } catch {}
+      try { await deleteClosedCampaignData(env); } catch {}
     })());
   }
 };

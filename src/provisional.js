@@ -1,4 +1,5 @@
 import { legacyCokeOnDuplicates } from './cokeon-duplicates.js';
+import { tombstonedCanonicals } from './campaign-cleanup.js';
 import { classifyValue, extractInputValues, normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson } from "./core.js";
 import { digest, IntakeError } from "./sending-auth.js";
 
@@ -94,6 +95,7 @@ async function finishReceive(env, receipt) {
   if (receipt.status !== "stored") {
     const plan = JSON.parse(receipt.plan_json);
     const cokeDuplicates = await legacyCokeOnDuplicates(env,plan.map(entry=>entry.value));
+    const tombstoned = await tombstonedCanonicals(env,plan.map(entry=>entry.canonical));
     for (let cursor = receipt.cursor; cursor < plan.length; cursor += 30) {
       const chunk = plan.slice(cursor, cursor + 30);
       const statements = [];
@@ -103,9 +105,10 @@ async function finishReceive(env, receipt) {
           "INSERT OR IGNORE INTO items(id,value,canonical_value,value_type,status,analysis_json,cokeon_code) " +
           "SELECT ?,?,?,?,'provisional',?,? WHERE EXISTS " +
           "(SELECT 1 FROM provisional_receipts WHERE id=? AND status='receiving') " +
-          "AND NOT EXISTS(SELECT 1 FROM items WHERE id=?)"
+          "AND NOT EXISTS(SELECT 1 FROM items WHERE id=?) AND ?"
         ).bind(entry.id, entry.value, entry.canonical, entry.type, JSON.stringify(entry.analysis),
-          classified?.type === "cokeon" ? classified.code : null, receipt.id, cokeDuplicates.get(classified?.code)||''));
+          classified?.type === "cokeon" ? classified.code : null, receipt.id, cokeDuplicates.get(classified?.code)||'',
+          tombstoned.has(entry.canonical) ? 0 : 1));
         statements.push(env.DB.prepare(
           "INSERT OR IGNORE INTO provisional_entries(item_id,receipt_id,bucket_id,source_label,parsed_expiry) " +
           "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM items WHERE id=? AND status='provisional')"

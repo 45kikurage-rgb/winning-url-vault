@@ -161,9 +161,22 @@ CREATE TABLE IF NOT EXISTS vault_campaigns (
   current_winner_count INTEGER,
   final_winner_count INTEGER,
   final_account_count INTEGER,
-  last_refreshed_at TEXT NOT NULL
+  last_refreshed_at TEXT NOT NULL,
+  closed_at TEXT,
+  data_deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_vault_campaigns_status ON vault_campaigns(is_archived,status,lottery_start_date,campaign_id);
+CREATE INDEX IF NOT EXISTS idx_vault_campaigns_closed_at ON vault_campaigns(status,closed_at,campaign_id);
+
+-- Hash tombstones of items deleted by the closed-campaign cleanup, kept
+-- indefinitely so duplicate detection outlives the item rows.
+CREATE TABLE IF NOT EXISTS item_tombstones (
+  canonical_hash TEXT PRIMARY KEY,
+  cokeon_code TEXT,
+  deleted_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_item_tombstones_cokeon_code
+  ON item_tombstones(cokeon_code) WHERE cokeon_code IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS ledger_products (
   product_id TEXT PRIMARY KEY,
