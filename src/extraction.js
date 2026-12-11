@@ -167,7 +167,7 @@ export async function setOutputMethod(env, productId, method) {
   return { product_id: productId, output_method: method, pricing_mode: pricingMode };
 }
 
-async function eligibleItems(env, model, order = "received", paypayKind = "") {
+async function eligibleItems(env, model, order = "received", paypayKind = "", limit = null) {
   if (model.output_method === "unset") throw new VaultLedgerError("先に抽出方法を設定してください", 409, "OUTPUT_METHOD_UNSET");
   if (paypayKind && !PAYPAY_KINDS.has(paypayKind)) {
     throw new VaultLedgerError("PayPayの抽出種別が不正です", 400, "INVALID_PAYPAY_KIND");
@@ -177,7 +177,8 @@ async function eligibleItems(env, model, order = "received", paypayKind = "") {
   const rows = await env.DB.prepare(`SELECT i.id,i.value,i.value_type,i.received_at
     FROM item_campaign_assignments a JOIN items i ON i.id=a.item_id
     WHERE a.product_id=? AND a.exported_at IS NULL AND i.status='active' AND ${compatibleWhere(model.output_method)}
-    ${kindWhere} ORDER BY ${sorting}`).bind(model.product_id).all();
+    ${kindWhere} ORDER BY ${sorting}${limit ? " LIMIT ?" : ""}`)
+    .bind(...(limit ? [model.product_id, limit] : [model.product_id])).all();
   return rows.results || [];
 }
 
@@ -203,7 +204,7 @@ async function batchPayload(env, batch) {
     items: items.map(item => ({ ...item, value: lawsonLoginUrl(item.value) || item.value })) };
 }
 
-export async function startExportBatch(env, productId, order = "received", requestedPaypayKind = "") {
+export async function startExportBatch(env, productId, order = "received", requestedPaypayKind = "", requestedLimit = null) {
   const pending = await env.DB.prepare("SELECT * FROM export_batches WHERE status='pending' ORDER BY created_at LIMIT 1").first();
   if (pending) {
     const active = await batchPayload(env, pending);
@@ -221,7 +222,16 @@ export async function startExportBatch(env, productId, order = "received", reque
   }
   const paypayKind = model.output_method === "paypay" && PAYPAY_KINDS.has(requestedPaypayKind)
     ? requestedPaypayKind : "";
-  let items = await eligibleItems(env, model, copyOrder, paypayKind);
+  // 件数上限付き抽出はえらべるPay（wallet）だけ。25件バッチ×4回分の100件を上限とする。
+  let limit = null;
+  if (requestedLimit !== null && requestedLimit !== undefined && requestedLimit !== "") {
+    if (model.output_method !== "wallet" || !Number.isInteger(requestedLimit)
+        || requestedLimit < 1 || requestedLimit > 100) {
+      throw new VaultLedgerError("件数上限付き抽出はえらべるPayの100件までです", 400, "INVALID_EXPORT_LIMIT");
+    }
+    limit = requestedLimit;
+  }
+  let items = await eligibleItems(env, model, copyOrder, paypayKind, limit);
   let selectedPaypayKind = paypayKind;
   if (model.output_method === "paypay" && !selectedPaypayKind && items.length) {
     selectedPaypayKind = items.some(item => /^https:\/\//i.test(item.value)) ? "url" : "code";
