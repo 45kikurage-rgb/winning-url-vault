@@ -25,6 +25,19 @@ export async function legacyCokeOnDuplicates(env, values) {
       if (!found.has(row.cokeon_code)) found.set(row.cokeon_code, row.id);
     }
   }
+  // Tickets deleted by the closed-campaign cleanup leave their code in
+  // item_tombstones, so they stay duplicate-detected past the 45-day
+  // legacy window.
+  const unstamped = codes.filter(code => !found.has(code));
+  for (let start = 0; start < unstamped.length; start += 50) {
+    const chunk = unstamped.slice(start, start + 50);
+    const rows = await env.DB.prepare(
+      `SELECT cokeon_code FROM item_tombstones WHERE cokeon_code IN (${chunk.map(() => '?').join(',')})`
+    ).bind(...chunk).all();
+    for (const row of rows.results || []) {
+      if (!found.has(row.cokeon_code)) found.set(row.cokeon_code, 'tombstone');
+    }
+  }
   const missing = new Set(codes.filter(code => !found.has(code)));
   if (missing.size) {
     const rows = await env.DB.prepare(

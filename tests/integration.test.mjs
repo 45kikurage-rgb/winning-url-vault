@@ -584,7 +584,7 @@ test("Ledger停止中もVault保存と仕分けを確定し、outboxを保持し
 });
 
 test("closingの差分を表示し、明示承認で終了後、訂正フローへ移行できる", async t => {
-  const { mf, analyzer, worker } = await createRuntime();
+  const { mf, analyzer, worker, DB } = await createRuntime();
   t.after(() => cleanup(mf, analyzer));
   await request(worker, "/api/ledger/campaigns");
   const card = await createConfirmedCard(worker, "closing");
@@ -592,6 +592,9 @@ test("closingの差分を表示し、明示承認で終了後、訂正フロー�
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ campaign_id: "campaign-closing" })
   });
+  // Un-exported items block closing (2026-12-11); this fixture is exported.
+  await DB.prepare("UPDATE item_campaign_assignments SET exported_at=CURRENT_TIMESTAMP WHERE campaign_id=?")
+    .bind("campaign-closing").run();
   const preview = await request(worker, "/api/ledger/campaigns/campaign-closing/close-preview");
   assert.equal(preview.has_mismatch, true);
   assert.equal(preview.winner_count_difference, 1);
@@ -831,6 +834,12 @@ test("JSTの2026-10以降だけを商品月収益へ集約し、抽出状態と�
         VALUES (?,?,?,?)`).bind(item.id,"campaign-active-a",assigned.product_id,"2026-10-02T00:00:00.000Z")
     ]));
   }
+  // The October revenue row has existed since October; a brand-new row
+  // for a finalized-period month is no longer created (2026-12-11).
+  await DB.prepare(`INSERT OR IGNORE INTO product_monthly_revenue
+    (month,campaign_id,product_id,winner_count,unit_price,amount,source_revision,sync_status,updated_at)
+    VALUES ('2026-10','campaign-active-a',?,0,NULL,NULL,0,'unset',CURRENT_TIMESTAMP)`)
+    .bind(assigned.product_id).run();
   await request(worker, `/api/products/${assigned.product_id}/unit-price`, {
     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({unit_price:150})
   });

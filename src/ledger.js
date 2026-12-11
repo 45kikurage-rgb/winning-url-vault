@@ -1,3 +1,5 @@
+import { DISPLAY_HIDE_DAYS, revenueFinalizeCutoffMonth } from "./campaign-cleanup.js";
+
 const SOURCE_SYSTEM = "winning-url-vault";
 const RETRY_SECONDS = [60, 120, 300, 900, 3600];
 const LEDGER_TIMEOUT_MS = 10000;
@@ -133,9 +135,16 @@ function identityKey(model) {
     .map(value => safeText(value).toLowerCase()).join("\u001f");
 }
 
-async function cachedCampaigns(env) {
+async function cachedCampaigns(env, at = Date.now()) {
+  // Closed campaigns leave the list 40 days after closing (approved
+  // 2026-12-11); their data stays until the 60-day deletion. Campaigns
+  // closed before closed_at existed were stamped at migration time.
   const rows = await env.DB.prepare(`SELECT * FROM vault_campaigns
-    WHERE is_archived=0 ORDER BY lottery_start_date DESC,campaign_name,campaign_id`).all();
+    WHERE is_archived=0
+      AND NOT (status='closed' AND closed_at IS NOT NULL
+        AND datetime(closed_at)<=datetime(?,'-${DISPLAY_HIDE_DAYS} days'))
+    ORDER BY lottery_start_date DESC,campaign_name,campaign_id`)
+    .bind(new Date(at).toISOString()).all();
   return rows.results || [];
 }
 
@@ -153,14 +162,19 @@ export async function refreshCampaigns(env) {
     const refreshedAt = now();
     for (let start = 0; start < items.length; start += 40) {
       await env.DB.batch(items.slice(start, start + 40).map(item => env.DB.prepare(`INSERT INTO vault_campaigns
-        (campaign_id,campaign_name,lottery_start_date,status,is_archived,current_winner_count,final_winner_count,final_account_count,last_refreshed_at)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET
+        (campaign_id,campaign_name,lottery_start_date,status,is_archived,current_winner_count,final_winner_count,final_account_count,last_refreshed_at,closed_at)
+        VALUES (?,?,?,?,?,?,?,?,?,CASE WHEN ?='closed' THEN ? ELSE NULL END) ON CONFLICT(campaign_id) DO UPDATE SET
         campaign_name=excluded.campaign_name,lottery_start_date=excluded.lottery_start_date,status=excluded.status,
         is_archived=excluded.is_archived,current_winner_count=excluded.current_winner_count,
         final_winner_count=excluded.final_winner_count,final_account_count=excluded.final_account_count,
-        last_refreshed_at=excluded.last_refreshed_at`)
+        last_refreshed_at=excluded.last_refreshed_at,
+        closed_at=CASE
+          WHEN excluded.status='closed' AND vault_campaigns.status<>'closed' THEN excluded.last_refreshed_at
+          WHEN excluded.status='closed' THEN COALESCE(vault_campaigns.closed_at,excluded.last_refreshed_at)
+          ELSE NULL END`)
         .bind(item.campaign_id, item.campaign_name, item.lottery_start_date, item.status, item.is_archived ? 1 : 0,
-          item.current_winner_count ?? null, item.final_winner_count ?? null, item.final_account_count ?? null, refreshedAt)));
+          item.current_winner_count ?? null, item.final_winner_count ?? null, item.final_account_count ?? null, refreshedAt,
+          item.status, refreshedAt)));
     }
     return { campaigns: (await cachedCampaigns(env)).map(campaign => ({ ...campaign, is_archived: Boolean(campaign.is_archived) })), stale: false };
   } catch (error) {
@@ -267,6 +281,10 @@ const ASSIGNED_AMOUNT_SQL = `CASE
   ELSE NULL
 END`;
 
+// Existing rows refresh until finalized_at is stamped (the WHERE on the
+// DO UPDATE). A brand-new row is never created for a month already past
+// the finalization cutoff, so late assignments cannot reopen a finalized
+// month; that revenue is simply not booked (approved design, 2026-12-11).
 export function refreshProductRevenueStatement(db, productId, occurredAt) {
   const amount = `CASE WHEN p.pricing_mode='balance_total' THEN COALESCE(SUM(a.assigned_amount),0)
       WHEN p.unit_price IS NULL THEN NULL ELSE COUNT(*)*p.unit_price END`;
@@ -287,6 +305,9 @@ export function refreshProductRevenueStatement(db, productId, occurredAt) {
     FROM item_campaign_assignments a JOIN items i ON i.id=a.item_id
     JOIN ledger_products p ON p.product_id=a.product_id
     WHERE a.product_id=? AND i.status='active' AND datetime(i.received_at)>=datetime(?)
+      AND (strftime('%Y-%m',datetime(i.received_at,'+9 hours'))>?
+        OR EXISTS(SELECT 1 FROM product_monthly_revenue r
+          WHERE r.month=strftime('%Y-%m',datetime(i.received_at,'+9 hours')) AND r.product_id=a.product_id))
     GROUP BY strftime('%Y-%m',datetime(i.received_at,'+9 hours')),a.campaign_id,a.product_id,p.pricing_mode,p.unit_price
     ON CONFLICT(month,product_id) DO UPDATE SET
       winner_count=excluded.winner_count,pricing_mode=excluded.pricing_mode,
@@ -299,7 +320,8 @@ export function refreshProductRevenueStatement(db, productId, occurredAt) {
       next_attempt_at=CASE WHEN ${changed} THEN NULL ELSE product_monthly_revenue.next_attempt_at END,
       last_error=CASE WHEN ${changed} THEN NULL ELSE product_monthly_revenue.last_error END,
       updated_at=excluded.updated_at
-    WHERE product_monthly_revenue.finalized_at IS NULL`).bind(occurredAt, productId, REVENUE_START_UTC);
+    WHERE product_monthly_revenue.finalized_at IS NULL`)
+    .bind(occurredAt, productId, REVENUE_START_UTC, revenueFinalizeCutoffMonth());
 }
 
 function enqueueTotalsOnly(db, campaignId, occurredAt, outboxId) {
@@ -791,7 +813,24 @@ export async function ensureCampaignTotals(env, campaignId) {
   return { campaign_id: campaignId, ready: true };
 }
 
+export async function unexportedActiveCount(env, campaignId) {
+  const row = await env.DB.prepare(`SELECT COUNT(*) count FROM item_campaign_assignments a
+    JOIN items i ON i.id=a.item_id
+    WHERE a.campaign_id=? AND a.exported_at IS NULL AND i.status='active'`)
+    .bind(campaignId).first();
+  return Number(row?.count || 0);
+}
+
 export async function closePreview(env, campaignId) {
+  // A campaign with unexported items cannot be closed (approved
+  // 2026-12-11); unpriced products do not block closing. Checked before
+  // the totals sync so a refused close has no side effects.
+  const unexported = await unexportedActiveCount(env, campaignId);
+  if (unexported > 0) {
+    throw new VaultLedgerError(
+      `未抽出が${unexported.toLocaleString("ja-JP")}件残っているため終了できません。抽出を完了してから終了してください`,
+      409, "UNEXPORTED_ITEMS_REMAIN", { unexported_count: unexported });
+  }
   await ensureCampaignTotals(env, campaignId);
   return callLedger(env, "vault", `/api/v1/campaigns/${encodeURIComponent(campaignId)}/close-preview`);
 }
@@ -832,8 +871,9 @@ export async function closeCampaign(env, campaignId, acceptMismatch) {
 export async function startCorrection(env, campaignId, reason) {
   const cleanReason = safeText(reason);
   if (!cleanReason || cleanReason.length > 500) throw new VaultLedgerError("訂正理由を入力してください", 400, "INVALID_REASON");
-  const campaign = await env.DB.prepare("SELECT status FROM vault_campaigns WHERE campaign_id=?").bind(campaignId).first();
+  const campaign = await env.DB.prepare("SELECT status,data_deleted_at FROM vault_campaigns WHERE campaign_id=?").bind(campaignId).first();
   if (campaign?.status !== "closed") throw new VaultLedgerError("終了済みキャンペーンだけ訂正を開始できます", 409, "INVALID_TRANSITION");
+  if (campaign.data_deleted_at) throw new VaultLedgerError("データ削除済みのキャンペーンは訂正できません", 409, "CAMPAIGN_DATA_DELETED");
   const outboxId = await enqueueLifecycle(env, campaignId, `/api/v1/campaigns/${campaignId}/corrections`, { reason: cleanReason });
   const delivery = await processOutbox(env, { id: outboxId });
   if (delivery.results[0]?.ok) await refreshCampaigns(env);

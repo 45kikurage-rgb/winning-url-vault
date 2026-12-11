@@ -1,4 +1,5 @@
 import {legacyCokeOnDuplicates} from './cokeon-duplicates.js';
+import {tombstonedCanonicals} from './campaign-cleanup.js';
 import {intakeSource} from './intake-source.js';
 import {classifyValue,extractInputValues} from './core.js';
 import {digest,IntakeError} from './sending-auth.js';
@@ -61,15 +62,19 @@ export async function materializeIntake(env, receipt) {
   if(receipt.status==='stored') return receipt;
   const plan=JSON.parse(receipt.plan_json),jobId=receipt.job_id;
   const cokeDuplicates=await legacyCokeOnDuplicates(env,plan.map(item=>item.storedValue));
+  // Values deleted by the closed-campaign cleanup stay duplicates via
+  // their canonical-hash tombstone, even though the item row is gone.
+  const tombstoned=await tombstonedCanonicals(env,plan.map(item=>item.canonicalValue));
   for(let start=receipt.cursor;start<plan.length;start+=40){
     const chunk=plan.slice(start,start+40),statements=[];
     for(const [offset,item] of chunk.entries()){
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO items(id,value,canonical_value,value_type,status,intake_source,cokeon_code)
         SELECT ?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM intake_receipts WHERE job_id=? AND status='receiving')
-        AND NOT EXISTS(SELECT 1 FROM items WHERE id=?)`)
+        AND NOT EXISTS(SELECT 1 FROM items WHERE id=?) AND ?`)
         .bind(item.id,item.storedValue,item.canonicalValue,item.type,intakeSource(item.intakeSource),
           item.type==='cokeon'?item.code:null,jobId,
-          cokeDuplicates.get(classifyValue(item.storedValue)?.code)||''));
+          cokeDuplicates.get(classifyValue(item.storedValue)?.code)||'',
+          tombstoned.has(item.canonicalValue)?0:1));
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO analysis_job_items(job_id,item_id,ordinal,state,updated_at)
         SELECT ?,id,?,'queued',? FROM items WHERE id=?
         AND EXISTS(SELECT 1 FROM intake_receipts WHERE job_id=? AND status='receiving')`)
