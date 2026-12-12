@@ -736,7 +736,7 @@ test("当選カードごとに抽出方法を設定し、一括確定・取消�
   assert.equal(Number(lists.products[0].exported_count), 1);
 });
 
-test("えらべるPayは100件上限で抽出でき、未抽出が100件未満なら全件を抽出する", async t => {
+test("えらべるPayは1000件上限で抽出でき、未抽出が1000件未満なら全件を抽出する", async t => {
   const { mf, analyzer, worker, DB } = await createRuntime();
   t.after(() => cleanup(mf, analyzer));
   await request(worker, "/api/ledger/campaigns");
@@ -745,7 +745,7 @@ test("えらべるPayは100件上限で抽出でき、未抽出が100件未満�
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ campaign_id: "campaign-active-a" })
   });
-  const records = Array.from({ length: 150 }, (_, index) => ({
+  const records = Array.from({ length: 1050 }, (_, index) => ({
     id: crypto.randomUUID(), value: `https://wallet.example.test/limit-${index}`,
     received_at: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString()
   }));
@@ -763,31 +763,31 @@ test("えらべるPayは100件上限で抽出でき、未抽出が100件未満�
     body: JSON.stringify({ output_method: "wallet" })
   });
 
-  // 101件以上の上限指定は拒否する
+  // 1001件以上の上限指定は拒否する
   const tooMany = await worker.fetch(`https://vault.test/api/products/${assigned.product_id}/export-batches`, {
     method: "POST", headers: { "content-type": "application/json", cookie: authCookies.get(worker) },
-    body: JSON.stringify({ limit: 101 })
+    body: JSON.stringify({ limit: 1001 })
   });
   assert.equal(tooMany.status, 400);
 
   const batch = await request(worker, `/api/products/${assigned.product_id}/export-batches`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ copy_order: "received", limit: 100 })
+    body: JSON.stringify({ copy_order: "received", limit: 1000 })
   });
-  assert.equal(batch.batch.count, 100);
-  assert.equal(batch.batch.items.length, 100);
+  assert.equal(batch.batch.count, 1000);
+  assert.equal(batch.batch.items.length, 1000);
   assert.equal(batch.batch.items[0].value, "https://wallet.example.test/limit-0");
-  assert.equal(batch.batch.items[99].value, "https://wallet.example.test/limit-99");
+  assert.equal(batch.batch.items[999].value, "https://wallet.example.test/limit-999");
   const completed = await request(worker, `/api/export-batches/${batch.batch.id}/complete`, { method: "POST" });
-  assert.equal(completed.changed_count, 100);
+  assert.equal(completed.changed_count, 1000);
   let list = (await request(worker, "/api/winning-lists")).products[0];
-  assert.equal(Number(list.unexported_count), 51); // 挿入150件＋元の1件
-  assert.equal(Number(list.exported_count), 100);
+  assert.equal(Number(list.unexported_count), 51); // 挿入1050件＋元の1件
+  assert.equal(Number(list.exported_count), 1000);
 
-  // 未抽出51件でも100件抽出で全件取れる
+  // 未抽出51件でも1000件抽出で全件取れる
   const rest = await request(worker, `/api/products/${assigned.product_id}/export-batches`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ copy_order: "received", limit: 100 })
+    body: JSON.stringify({ copy_order: "received", limit: 1000 })
   });
   assert.equal(rest.batch.count, 51);
   await request(worker, `/api/export-batches/${rest.batch.id}`, { method: "DELETE" });
@@ -799,7 +799,7 @@ test("えらべるPayは100件上限で抽出でき、未抽出が100件未満�
   });
   const notWallet = await worker.fetch(`https://vault.test/api/products/${assigned.product_id}/export-batches`, {
     method: "POST", headers: { "content-type": "application/json", cookie: authCookies.get(worker) },
-    body: JSON.stringify({ limit: 100 })
+    body: JSON.stringify({ limit: 1000 })
   });
   assert.equal(notWallet.status, 400);
 });

@@ -1176,12 +1176,12 @@ function openExportAction(productId) {
     $("paypayKindChooser").classList.add("hidden");
     $("exportActionGrid").classList.remove("hidden");
     const remaining = Number(item.unexported_count || 0);
-    const bulk100 = $("exportBulk100");
+    const bulk1000 = $("exportBulk1000");
     if (item.output_method === "wallet" && remaining > 0) {
-      bulk100.textContent = `${Math.min(100, remaining).toLocaleString()}件抽出（未抽出${remaining.toLocaleString()}件）`;
-      bulk100.classList.remove("hidden");
+      bulk1000.textContent = `${Math.min(1000, remaining).toLocaleString()}件抽出（未抽出${remaining.toLocaleString()}件）`;
+      bulk1000.classList.remove("hidden");
     } else {
-      bulk100.classList.add("hidden");
+      bulk1000.classList.add("hidden");
     }
   }
   $("exportActionDialog").showModal();
@@ -1195,7 +1195,7 @@ function selectPaypayKind(kind) {
   const count = Number(kind === "url" ? item.paypay_url_unexported_count : item.paypay_code_unexported_count) || 0;
   $("exportActionSummary").innerHTML = `${esc(label)}<strong>${count.toLocaleString()}件</strong><small>未抽出</small>`;
   $("exportActionMessage").textContent = "";
-  $("exportBulk100").classList.add("hidden");
+  $("exportBulk1000").classList.add("hidden");
   $("exportActionGrid").classList.remove("hidden");
 }
 
@@ -2473,7 +2473,7 @@ $("paypayKindChooser").addEventListener("click", event => {
 });
 $("exportOneByOne").onclick = openSingleExport;
 $("exportBulk").onclick = () => startBulkExport("received");
-$("exportBulk100").onclick = () => startBulkExport("received", 100);
+$("exportBulk1000").onclick = () => startBulkExport("received", 1000);
 $("exportBulkAsc").onclick = () => startBulkExport("asc");
 $("exportBatchAgain").onclick = async () => {
   if (!state.exportBatch) return;

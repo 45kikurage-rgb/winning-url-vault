@@ -162,10 +162,10 @@ test("起動直後はログイン画面を出さず、認証結果が出てか�
   assert.match(app, /function showApp\(mode\) \{\n  state\.authenticated = true;\n  setMode\(mode\);\n  \$\("bootSplash"\)\.classList\.add\("hidden"\)/);
 });
 
-test("100件抽出ボタンはえらべるPayのカードだけに未抽出件数付きで表示される", async () => {
+test("1000件抽出ボタンはえらべるPayのカードだけに未抽出件数付きで表示される", async () => {
   const index = await text("index.html"), app = await text("app.js");
-  assert.match(index, /<button id="exportBulk100" class="hidden">100件抽出<\/button>/);
+  assert.match(index, /<button id="exportBulk1000" class="hidden">1000件抽出<\/button>/);
   assert.match(app, /item\.output_method === "wallet" && remaining > 0/);
-  assert.match(app, /Math\.min\(100, remaining\)\.toLocaleString\(\)\}件抽出（未抽出\$\{remaining\.toLocaleString\(\)\}件）/);
-  assert.match(app, /\$\("exportBulk100"\)\.onclick = \(\) => startBulkExport\("received", 100\);/);
+  assert.match(app, /Math\.min\(1000, remaining\)\.toLocaleString\(\)\}件抽出（未抽出\$\{remaining\.toLocaleString\(\)\}件）/);
+  assert.match(app, /\$\("exportBulk1000"\)\.onclick = \(\) => startBulkExport\("received", 1000\);/);
 });
