@@ -109,11 +109,16 @@ test('close is refused while unexported active items remain, with the count', as
 
 test('closed campaigns leave the list after 40 days but stay before', async t => {
   const DB = database(t);
+  // cachedCampaigns filters by the real clock, so seed relative to it
+  // (fixed NOW dates would cross the 40-day boundary as time passes).
+  const realNow = Date.now();
   seedCampaign(DB, { closedDaysAgo: 41 });
+  DB.sql.prepare(`UPDATE vault_campaigns SET closed_at=?,last_refreshed_at=? WHERE campaign_id='camp1'`)
+    .run(iso(realNow - 41 * DAY), iso(realNow));
   DB.sql.prepare(`INSERT INTO vault_campaigns
     (campaign_id,campaign_name,lottery_start_date,status,is_archived,last_refreshed_at,closed_at)
     VALUES ('camp2','最近終了','2026-11-01','closed',0,?,?)`)
-    .run(iso(NOW), iso(NOW - 39 * DAY));
+    .run(iso(realNow), iso(realNow - 39 * DAY));
   const env = { DB, LEDGER_READER: { fetch: async () => { throw new Error('offline'); } } };
   const { campaigns, stale } = await refreshCampaigns(env);
   assert.equal(stale, true);
