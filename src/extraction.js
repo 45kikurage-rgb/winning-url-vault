@@ -222,12 +222,12 @@ export async function startExportBatch(env, productId, order = "received", reque
   }
   const paypayKind = model.output_method === "paypay" && PAYPAY_KINDS.has(requestedPaypayKind)
     ? requestedPaypayKind : "";
-  // 件数上限付き抽出はえらべるPay（wallet）だけ。25件バッチ×4回分の100件を上限とする。
+  // 件数上限付き抽出はえらべるPay（wallet）だけ。えらぺいくんの100件セット×10回分の1000件を上限とする。
   let limit = null;
   if (requestedLimit !== null && requestedLimit !== undefined && requestedLimit !== "") {
     if (model.output_method !== "wallet" || !Number.isInteger(requestedLimit)
-        || requestedLimit < 1 || requestedLimit > 100) {
-      throw new VaultLedgerError("件数上限付き抽出はえらべるPayの100件までです", 400, "INVALID_EXPORT_LIMIT");
+        || requestedLimit < 1 || requestedLimit > 1000) {
+      throw new VaultLedgerError("件数上限付き抽出はえらべるPayの1000件までです", 400, "INVALID_EXPORT_LIMIT");
     }
     limit = requestedLimit;
   }
