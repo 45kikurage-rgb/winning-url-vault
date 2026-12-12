@@ -34,7 +34,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.15.0";
+const VERSION = "0.15.1";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;

@@ -1,3 +1,5 @@
+import { gifteeBoxUrl } from "./giftee-box-url.js";
+
 const GENERIC_NAMES = [
   /^商品名不明$/i,
   /^クーポン$/i,
@@ -109,6 +111,12 @@ export function classifyValue(raw, cokeOnBaseUrl = "https://c.cocacola.co.jp/spn
         const cleanUrl = `https://br.quocardpay.jp/card/${match[1]}`;
         return { type: "quocardpay", canonicalValue: cleanUrl, storedValue: cleanUrl, code: match[1] };
       }
+    }
+    // giftee Box URLs identify the ticket by UUID; a trailing route such as
+    // /home is the same ticket, so store only the canonical form.
+    const gifteeBox = gifteeBoxUrl(text);
+    if (gifteeBox) {
+      return { type: "url", canonicalValue: gifteeBox, storedValue: gifteeBox, hostname: "g4b.giftee.biz" };
     }
     return { type: "url", canonicalValue: url.href, storedValue: url.href, hostname: url.hostname };
   } catch {
