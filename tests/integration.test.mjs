@@ -1820,3 +1820,98 @@ test('historical Coke ON URLs block duplicates and support targeted retry withou
  const again=await request(worker,'/api/unresolved/retry',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({target:'cokeon'})});
  assert.equal(again.retried,0);assert.deepEqual(await DB.prepare("SELECT * FROM items WHERE id='legacy-coke'").first(),assignedBefore);
 });
+
+test("giftee Boxの/home付き重複は抽出枠を消費せず、確定で重複行も抽出済みになる", async t => {
+  const { mf, analyzer, worker, DB } = await createRuntime();
+  t.after(() => cleanup(mf, analyzer));
+  await request(worker, "/api/ledger/campaigns");
+  const card = await createConfirmedCard(worker, "giftee-dedupe");
+  const assigned = await request(worker, `/api/cards/${card.id}/assign`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ campaign_id: "campaign-active-a" })
+  });
+  const boxA = "https://g4b.giftee.biz/giftee_boxes/11111111-2222-4333-8444-555555555555";
+  const boxB = "https://g4b.giftee.biz/giftee_boxes/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const boxC = "https://g4b.giftee.biz/giftee_boxes/12345678-9abc-4def-8abc-123456789abc";
+  const records = [boxA, `${boxA}/home`, boxB, boxC].map((value, index) => ({
+    id: crypto.randomUUID(), value,
+    received_at: `2026-12-01T00:00:0${index}.000Z`
+  }));
+  await DB.batch(records.flatMap(item => [
+    DB.prepare(`INSERT INTO items(id,value,canonical_value,value_type,card_id,status,received_at)
+      VALUES (?,?,?,?,?,'active',?)`).bind(item.id, item.value, item.value, "url", card.id, item.received_at),
+    DB.prepare(`INSERT INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at,assigned_amount)
+      VALUES (?,?,?,?,?)`).bind(item.id, "campaign-active-a", assigned.product_id, "2026-12-01T00:00:00.000Z", 100)
+  ]));
+  await request(worker, `/api/products/${assigned.product_id}/output-method`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ output_method: "wallet" })
+  });
+
+  // limit=2でも重複行に枠を取られず、AとBの2件が正規形で返る
+  const batch = await request(worker, `/api/products/${assigned.product_id}/export-batches`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ copy_order: "received", limit: 2 })
+  });
+  assert.equal(batch.batch.count, 2);
+  assert.deepEqual(batch.batch.items.map(item => item.value), [boxA, boxB]);
+
+  // 読み戻し（復元表示）でも重複排除後の件数と一覧になる
+  const restored = await request(worker, `/api/export-batches/${batch.batch.id}`);
+  assert.equal(restored.batch.count, 2);
+  assert.deepEqual(restored.batch.items.map(item => item.value), [boxA, boxB]);
+
+  // 確定では重複行も含めて3行が抽出済みになる（changed_countはcountより重複分だけ多い）
+  const completed = await request(worker, `/api/export-batches/${batch.batch.id}/complete`, { method: "POST" });
+  assert.equal(completed.changed_count, 3);
+  let list = (await request(worker, "/api/winning-lists")).products[0];
+  assert.equal(Number(list.exported_count), 3);
+  assert.equal(Number(list.unexported_count), 2); // Cと元の1件
+
+  // 残りはCと元の1件で、重複行は再出現しない
+  const rest = await request(worker, `/api/products/${assigned.product_id}/export-batches`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ copy_order: "received", limit: 1000 })
+  });
+  assert.equal(rest.batch.count, 2);
+  assert.equal(rest.batch.items[0].value, boxC);
+  await request(worker, `/api/export-batches/${rest.batch.id}`, { method: "DELETE" });
+});
+
+test("単件抽出の確定でも同一giftee Boxの兄弟行が抽出済みになる", async t => {
+  const { mf, analyzer, worker, DB } = await createRuntime();
+  t.after(() => cleanup(mf, analyzer));
+  await request(worker, "/api/ledger/campaigns");
+  const card = await createConfirmedCard(worker, "giftee-single");
+  const assigned = await request(worker, `/api/cards/${card.id}/assign`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ campaign_id: "campaign-active-a" })
+  });
+  const boxA = "https://g4b.giftee.biz/giftee_boxes/11111111-2222-4333-8444-555555555555";
+  const boxB = "https://g4b.giftee.biz/giftee_boxes/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const records = [`${boxA}/home`, boxA, boxB].map((value, index) => ({
+    id: crypto.randomUUID(), value,
+    received_at: `2026-12-01T00:00:0${index}.000Z`
+  }));
+  await DB.batch(records.flatMap(item => [
+    DB.prepare(`INSERT INTO items(id,value,canonical_value,value_type,card_id,status,received_at)
+      VALUES (?,?,?,?,?,'active',?)`).bind(item.id, item.value, item.value, "url", card.id, item.received_at),
+    DB.prepare(`INSERT INTO item_campaign_assignments(item_id,campaign_id,product_id,assigned_at,assigned_amount)
+      VALUES (?,?,?,?,?)`).bind(item.id, "campaign-active-a", assigned.product_id, "2026-12-01T00:00:00.000Z", 100)
+  ]));
+  await request(worker, `/api/products/${assigned.product_id}/output-method`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ output_method: "wallet" })
+  });
+
+  // 先頭が/home付きでも正規形で渡される
+  const next = await request(worker, `/api/products/${assigned.product_id}/export-next`);
+  assert.equal(next.item.value, boxA);
+  const done = await request(worker,
+    `/api/products/${assigned.product_id}/items/${next.item.id}/export-complete`, { method: "POST" });
+  assert.equal(done.status, "exported");
+  assert.equal(done.duplicate_count, 1);
+  const list = (await request(worker, "/api/winning-lists")).products[0];
+  assert.equal(Number(list.exported_count), 2); // Aの通常形と/home付き
+  assert.equal(Number(list.unexported_count), 2); // Bと元の1件
+});

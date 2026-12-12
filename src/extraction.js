@@ -1,10 +1,38 @@
 import { VaultLedgerError, applyOutputMethodPricing } from "./ledger.js";
 import { lawsonLoginUrl } from "./lawson-url.js";
+import { gifteeBoxKey, gifteeBoxUrl } from "./giftee-box-url.js";
 
 const METHODS = new Set(["unset", "normal", "cokeon", "wallet", "paypay", "text_single"]);
 const PAYPAY_KINDS = new Set(["url", "code"]);
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
+
+// Values handed out for copying: Lawson login route and the canonical
+// giftee Box form (trailing /home etc. removed) where they apply.
+function outputValue(value) {
+  return lawsonLoginUrl(value) || gifteeBoxUrl(value) || value;
+}
+
+// The same giftee Box can be stored twice (plain URL and /home form). Keep
+// the first row per UUID and remember the duplicate rows so completing the
+// export also marks them exported instead of letting them reappear.
+function dedupeGifteeItems(items) {
+  const seen = new Map();
+  const kept = [];
+  const duplicateIds = new Map();
+  for (const item of items) {
+    const key = gifteeBoxKey(item.value);
+    if (key && seen.has(key)) {
+      const keptId = seen.get(key);
+      if (!duplicateIds.has(keptId)) duplicateIds.set(keptId, []);
+      duplicateIds.get(keptId).push(item.id);
+      continue;
+    }
+    if (key) seen.set(key, item.id);
+    kept.push(item);
+  }
+  return { kept, duplicateIds };
+}
 
 function chunks(values, size = 80) {
   const result = [];
@@ -104,7 +132,7 @@ export async function inspectUnexportedItems(env, productId, cursor = null) {
     ${cursor ? 'AND (i.received_at>? OR (i.received_at=? AND i.id>?))' : ''}
     ORDER BY i.received_at,i.id LIMIT 51`)
     .bind(...(cursor ? [productId,cursor.t,cursor.t,cursor.id] : [productId])).all();
-  const items = (rows.results || []).slice(0,50).map(row=>({...row,value:lawsonLoginUrl(row.value) || row.value}));
+  const items = (rows.results || []).slice(0,50).map(row=>({...row,value:outputValue(row.value)}));
   const last = items.at(-1);
   return {product_id:productId,total:Number(counts.total),compatible_count:Number(counts.compatible_count),
     output_method:model.output_method,items,
@@ -130,7 +158,7 @@ export async function listAllProductItems(env, productId, order = "received", cu
       WHERE a.product_id=? AND i.status='active' ${condition}
       ORDER BY i.received_at ${direction},i.id ${direction} LIMIT 201`)
     .bind(...params).all()).results || [];
-  const items = rows.slice(0,200);
+  const items = rows.slice(0,200).map(row => ({ ...row, value: outputValue(row.value) }));
   const last = items.at(-1);
   return {product_id:productId,order,items,
     nextCursor:rows.length>200 && last ? btoa(JSON.stringify({t:last.received_at,id:last.id})) : null};
@@ -196,12 +224,14 @@ async function readBatchItems(env, batch) {
 
 async function batchPayload(env, batch) {
   const model = await product(env, batch.product_id);
-  const items = await readBatchItems(env, batch);
+  // item_ids_json also holds duplicate giftee rows so they finish together;
+  // the handed-out list and count are after dedupe.
+  const { kept: items } = dedupeGifteeItems(await readBatchItems(env, batch));
   return { id: batch.id, product_id: batch.product_id, product_name: model.product_name,
     output_method: model.output_method, status: batch.status, copy_order: batch.copy_order,
-    count: Number(batch.item_count || 0), created_at: batch.created_at,
+    count: items.length, created_at: batch.created_at,
     completed_at: batch.completed_at || null, paypay_kind: inferPaypayKind(items),
-    items: items.map(item => ({ ...item, value: lawsonLoginUrl(item.value) || item.value })) };
+    items: items.map(item => ({ ...item, value: outputValue(item.value) })) };
 }
 
 export async function startExportBatch(env, productId, order = "received", requestedPaypayKind = "", requestedLimit = null) {
@@ -231,15 +261,23 @@ export async function startExportBatch(env, productId, order = "received", reque
     }
     limit = requestedLimit;
   }
-  let items = await eligibleItems(env, model, copyOrder, paypayKind, limit);
+  // No SQL LIMIT here: giftee Box duplicates (plain URL and /home form of
+  // the same UUID) are removed first, and only then is the limit applied,
+  // so a duplicate never consumes one of the requested slots.
+  let items = await eligibleItems(env, model, copyOrder, paypayKind);
   let selectedPaypayKind = paypayKind;
   if (model.output_method === "paypay" && !selectedPaypayKind && items.length) {
     selectedPaypayKind = items.some(item => /^https:\/\//i.test(item.value)) ? "url" : "code";
     items = items.filter(item => selectedPaypayKind === "url" ? /^https:\/\//i.test(item.value) : !/^https:\/\//i.test(item.value));
   }
-  if (!items.length) throw new VaultLedgerError("未抽出データはありません", 409, "NO_UNEXPORTED_ITEMS");
-  const batch = { id: uuid(), product_id: productId, item_ids_json: JSON.stringify(items.map(item => item.id)),
-    copy_order: copyOrder, item_count: items.length, status: "pending", created_at: now() };
+  const { kept, duplicateIds } = dedupeGifteeItems(items);
+  const selected = limit ? kept.slice(0, limit) : kept;
+  if (!selected.length) throw new VaultLedgerError("未抽出データはありません", 409, "NO_UNEXPORTED_ITEMS");
+  // Duplicate rows ride along in item_ids_json so completing (or cancelling
+  // or undoing) the batch applies to them too and they never reappear.
+  const batchIds = selected.flatMap(item => [item.id, ...(duplicateIds.get(item.id) || [])]);
+  const batch = { id: uuid(), product_id: productId, item_ids_json: JSON.stringify(batchIds),
+    copy_order: copyOrder, item_count: selected.length, status: "pending", created_at: now() };
   try {
     await env.DB.prepare(`INSERT INTO export_batches
       (id,product_id,item_ids_json,copy_order,status,item_count,created_at) VALUES (?,?,?,?,?,?,?)`)
@@ -258,8 +296,8 @@ export async function startExportBatch(env, productId, order = "received", reque
     throw error;
   }
   return { batch: { ...batch, product_name: model.product_name, output_method: model.output_method,
-    paypay_kind: selectedPaypayKind || null, count: items.length,
-    items: items.map(item => ({ ...item, value: lawsonLoginUrl(item.value) || item.value })) }, restored: false };
+    paypay_kind: selectedPaypayKind || null, count: selected.length,
+    items: selected.map(item => ({ ...item, value: outputValue(item.value) })) }, restored: false };
 }
 
 export async function getExportBatch(env, batchId) {
@@ -335,7 +373,7 @@ export async function undoExportBatch(env, batchId) {
 export async function nextExportItem(env, productId, paypayKind = "") {
   const model = await product(env, productId);
   const items = await eligibleItems(env, model, "received", paypayKind);
-  const item = items[0] ? { ...items[0], value: lawsonLoginUrl(items[0].value) || items[0].value } : null;
+  const item = items[0] ? { ...items[0], value: outputValue(items[0].value) } : null;
   return { product_id: productId, product_name: model.product_name, output_method: model.output_method,
     paypay_kind: model.output_method === "paypay" ? paypayKind || null : null,
     remaining_count: items.length, item };
@@ -347,7 +385,26 @@ export async function completeExportItem(env, productId, itemId) {
     JOIN items i ON i.id=a.item_id WHERE a.product_id=? AND a.item_id=? AND a.exported_at IS NULL
     AND i.status='active' AND ${compatibleWhere(model.output_method)}`).bind(productId, itemId).first();
   if (!item) throw new VaultLedgerError("対象データは既に抽出済みか、抽出方法の対象外です", 409, "ITEM_NOT_EXPORTABLE");
+  const exportedAt = now();
   await env.DB.prepare(`UPDATE item_campaign_assignments SET exported_at=?,export_method='single',export_batch_id=NULL
-    WHERE product_id=? AND item_id=? AND exported_at IS NULL`).bind(now(), productId, itemId).run();
-  return { product_id: productId, item_id: itemId, status: "exported" };
+    WHERE product_id=? AND item_id=? AND exported_at IS NULL`).bind(exportedAt, productId, itemId).run();
+  // A duplicate row of the same giftee Box (plain URL vs /home form) is the
+  // same ticket; mark it exported too so it does not surface again.
+  let duplicateCount = 0;
+  const key = gifteeBoxKey(item.value);
+  if (key) {
+    const rows = await env.DB.prepare(`SELECT i.id,i.value FROM item_campaign_assignments a
+      JOIN items i ON i.id=a.item_id WHERE a.product_id=? AND a.exported_at IS NULL
+      AND i.status='active' AND i.id<>? AND i.value LIKE ?`)
+      .bind(productId, itemId, `%${key}%`).all();
+    const siblingIds = (rows.results || []).filter(row => gifteeBoxKey(row.value) === key).map(row => row.id);
+    for (const group of chunks(siblingIds)) {
+      const placeholders = group.map(() => "?").join(",");
+      const result = await env.DB.prepare(`UPDATE item_campaign_assignments SET exported_at=?,export_method='single',export_batch_id=NULL
+        WHERE product_id=? AND item_id IN (${placeholders}) AND exported_at IS NULL`)
+        .bind(exportedAt, productId, ...group).run();
+      duplicateCount += Number(result.meta?.changes || 0);
+    }
+  }
+  return { product_id: productId, item_id: itemId, status: "exported", duplicate_count: duplicateCount };
 }
