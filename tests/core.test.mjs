@@ -23,6 +23,13 @@ test("全必須情報がそろった結果だけ有効になる", () => {
   assert.match(noExpiry.reason, /使用期限/);
 });
 
+test("PayPayギフトカードは使用期限なしでも有効になる", () => {
+  const paypay = normalizeAnalysis({ status:"ok", site:"paypay", kind:"gift", brand:"PayPay", product:"PayPayギフトカード", size:"none", redeemPlace:"PayPay", expiresOn:null });
+  assert.equal(paypay.valid, true);
+  assert.equal(paypay.expiresOn, "");
+  assert.equal(paypay.displayName, "PayPayギフトカード");
+});
+
 test("容量・利用先・商品条件の差は別の照合キーになる", () => {
   const base = { status:"ok", site:"seven", kind:"coupon", product:"対象商品", size:"other", redeemPlace:"セブンイレブン", expiresOn:"2026-10-31" };
   const a = normalizeAnalysis({ ...base, capacity:"350ml" });
