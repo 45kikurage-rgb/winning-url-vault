@@ -16,3 +16,12 @@ export function isEraberuPay(item) {
   return conditions?.site === "giftee_box" && conditions?.kind === "box"
     && conditions?.boxCategory === "eraberu_pay";
 }
+
+// Mirror of expiryOptionalConditions in src/core.js: tickets whose expiry
+// cannot be read (giftee Box, PayPay gift-card links) show no expiry field.
+export function isExpiryOptional(item) {
+  let conditions;
+  try { conditions = JSON.parse(item?.required_conditions || "null"); } catch { return false; }
+  return (conditions?.site === "giftee_box" && conditions?.kind === "box")
+    || conditions?.site === "paypay";
+}

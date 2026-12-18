@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyValue, extractInputValues, extractValues, isGenericName, normalizeAnalysis, normalizeName, normalizeRedeemPlace } from "../src/core.js";
+import { classifyValue, expiryOptionalConditions, extractInputValues, extractValues, isGenericName, normalizeAnalysis, normalizeName, normalizeRedeemPlace } from "../src/core.js";
 
 test("日本語の長音を商品名と利用先で保持する", () => {
   assert.equal(normalizeName("男梅サワー 350ml"), "男梅サワー 350ml");
@@ -111,4 +111,13 @@ test("期限なし許可はgiftee Box本体だけに限定する", () => {
   });
   assert.equal(gift.valid, false);
   assert.match(gift.reason, /使用期限/);
+});
+
+test("期限が読めないサイトだけ期限任意になる", () => {
+  assert.equal(expiryOptionalConditions({ site: "paypay", kind: "gift" }), true);
+  assert.equal(expiryOptionalConditions({ site: "giftee_box", kind: "box" }), true);
+  assert.equal(expiryOptionalConditions({ site: "giftee_box", kind: "coupon" }), false);
+  assert.equal(expiryOptionalConditions({ site: "seven", kind: "coupon" }), false);
+  assert.equal(expiryOptionalConditions(null), false);
+  assert.equal(expiryOptionalConditions({}), false);
 });

@@ -3,10 +3,10 @@ import { initSingleWinUI } from './single-win-ui.js';
 import { isTikTokVideoCard } from './tiktok-video.js';
 import { tikTokVideoCardHtml, initTikTokVideosUI } from './tiktok-videos-ui.js';
 import { nameUnits, validateDisplayName } from './display-name.js';
-import { DEFAULT_VIEW, normalizeView, attentionReasons, orderWinningItems, expiryLabel, selectWinningItems } from './winning-view.js';
+import { DEFAULT_VIEW, normalizeView, attentionReasons, orderWinningItems, expiryDays, expiryLabel, selectWinningItems } from './winning-view.js';
 import { currentWinningMonth, winningMonth, winningMonthLabel, groupWinningFolders } from './winning-folders.js';
 import { predictAssignmentCampaign } from './assignment-prediction.js';
-import { analysisAmount, isEraberuPay } from './analysis-amount.js';
+import { analysisAmount, isEraberuPay, isExpiryOptional } from './analysis-amount.js';
 import { initProvisionalUI, refreshProvisionalUI } from "./provisional-ui.js";
 import { fetchReadWithRetry } from "./network-read.js";
 import { loginWithDeviceKey, prepareDevicePairing, finishDevicePairing } from "./device-login.js";
@@ -67,7 +67,7 @@ function openProductName(scope, id) {
     ['正式商品名', item.raw_name || item.product_name || item.display_name || '未取得'],
     ['容量・規格', item.specification || item.product_spec || '規格なし'],
     ['利用先', item.redeem_place || item.redemption_place || '未取得'],
-    ['期限', item.expires_on || item.valid_until || (isEraberuPay(item) ? '期限なし' : '未取得')]
+    ['期限', item.expires_on || item.valid_until || (isExpiryOptional(item) ? '期限なし' : '未取得')]
   ];
   detail.replaceChildren(...fields.map(([label, value]) => {
     const row = document.createElement('p'), title = document.createElement('strong'), text = document.createElement('span');
@@ -384,11 +384,20 @@ function pendingCard(item) {
       <label>画面表示名<input name="display_name" value="${esc(item.display_name)}" readonly></label>
       <div class="field-row"><label>容量・規格・金額<input name="specification" value="${esc(item.specification)}" placeholder="規格なし" readonly>${amount ? `<span class="meta" data-analysis-amount>${esc(amount)}</span>` : ""}</label>
       <label>利用先<input name="redeem_place" value="${esc(item.redeem_place)}" readonly></label></div>
-      ${isEraberuPay(item) ? "" : `<label>使用期限<input name="expires_on" type="date" value="${esc(item.expires_on)}" readonly></label>`}
+      ${isExpiryOptional(item) ? "" : `<label>使用期限<input name="expires_on" type="date" value="${esc(item.expires_on)}" readonly></label>`}
       <p class="waiting">完全一致グループ ${Number(item.item_count || 0).toLocaleString()}件（残りの解析は継続中）</p>
       <button class="secondary copy-analysis" data-action="copy">ChatGPT用にコピー</button>
       <p class="confirmation-message hidden" role="status"></p><div class="confirm-actions"><button data-action="ok">この内容で確定</button><button class="secondary" data-action="edit">内容を修正</button><button class="danger" data-action="cancel">未判定に戻す</button></div>
     </div></article>`;
+}
+
+function expiryMetaHtml(card) {
+  if (!card.expires_on) return `<div class="meta">期限 期限なし</div>`;
+  const days = expiryDays({ valid_until: card.expires_on });
+  if (days === null) return `<div class="meta">期限 ${esc(card.expires_on)}</div>`;
+  const cls = days < 0 ? " expiry-past" : days <= 7 ? " expiry-soon" : "";
+  const rel = days < 0 ? "（期限経過）" : days === 0 ? "（本日）" : days <= 7 ? `（あと${days}日）` : "";
+  return `<div class="meta${cls}">期限 ${esc(card.expires_on)}${rel}</div>`;
 }
 
 function cardHtml(card) {
@@ -399,7 +408,7 @@ function cardHtml(card) {
   </div>`).join("");
   return `<article class="coupon">
     <div><h3 data-name-scope="sorting" data-name-id="${esc(card.id)}" title="${esc(card.raw_name || card.display_name)}">${esc(displayLabel('sorting',card.id,card.display_name))}</h3><div class="meta sorting-spec">${esc(card.specification || '規格未設定')}／${esc(card.redeem_place)}</div>
-    ${isEraberuPay(card) ? "" : `<div class="meta">期限 ${esc(card.expires_on || "期限なし")}</div>`}${(card.assignments || []).some(row=>row.sync_status==='failed') ? '<p class="sync-error">同期失敗あり：割当内訳を確認してください。</p>' : ''}<div class="unassigned-label">未仕分け${Number(card.unassigned_count || 0).toLocaleString()}件</div>${assignments ? `<details class="assignment-list"><summary>割当済み${(card.assignments || []).reduce((sum,row)=>sum+Number(row.current_winner_count || 0),0).toLocaleString()}件／${esc(card.assignments[0].campaign_name || card.assignments[0].campaign_id)}</summary>${assignments}</details>` : ''}</div>
+    ${isExpiryOptional(card) ? "" : expiryMetaHtml(card)}${(card.assignments || []).some(row=>row.sync_status==='failed') ? '<p class="sync-error">同期失敗あり：割当内訳を確認してください。</p>' : ''}<div class="unassigned-label">未仕分け${Number(card.unassigned_count || 0).toLocaleString()}件</div>${assignments ? `<details class="assignment-list"><summary>割当済み${(card.assignments || []).reduce((sum,row)=>sum+Number(row.current_winner_count || 0),0).toLocaleString()}件／${esc(card.assignments[0].campaign_name || card.assignments[0].campaign_id)}</summary>${assignments}</details>` : ''}</div>
     <div class="coupon-foot"><div class="card-actions">
       ${Number(card.unassigned_count || 0) > 0 ? `<button data-assign-card="${esc(card.id)}" data-title="${esc(card.display_name)}">振分</button>` : ""}
       ${Number(card.unassigned_count || 0) > 0 ? `<button class="danger" data-delete-sorting="${esc(card.id)}">削除</button>` : ""}
@@ -452,7 +461,12 @@ async function load() {
     const sortingCards = cards.cards.filter(card => Number(card.unassigned_count || 0) > 0);
     state.cards = new Map(cards.cards.map(card => [card.id, card]));
     const sortingCount = sortingCards.reduce((sum, card) => sum + Number(card.unassigned_count || 0), 0);
-    tabDot(source==='chiritumo'?'chiritumoTabCount':'sortingTabCount',sortingCount,source==='chiritumo'?'チリツモ':'仕分け');
+    // The dot means "something needs doing": unassigned cards, first-time
+    // confirmations, unresolved items and provisional re-judges all count.
+    const provisionalCount = cards.cards.reduce((sum, card) => sum + Number(card.provisional_count || 0), 0);
+    tabDot(source==='chiritumo'?'chiritumoTabCount':'sortingTabCount',
+      sortingCount + pending.items.length + unresolved.items.length + provisionalCount,
+      source==='chiritumo'?'チリツモ':'仕分け');
     $('sortingMetric').textContent = `${source==='chiritumo'?'チリツモから受信：':''}未仕分け ${sortingCount.toLocaleString()}件（URL・コード）`;
     $('pendingBanner').classList.toggle('hidden',pending.items.length === 0);
     $('pendingBanner').textContent = `初回確認 ${pending.items.length.toLocaleString()}グループを確認する`;
@@ -835,7 +849,9 @@ async function loadWinningLists() {
     const result = await api('/api/winning-lists');
     if (request !== winningRequest) return;
     state.winningLists = result.products || []; winningLoaded = true;
-    tabDot('winningTabCount',state.winningLists.length,'当選リスト');
+    tabDot('winningTabCount',
+      state.winningLists.filter(item => Number(item.unexported_count || 0) > 0 || attentionReasons(item).length).length,
+      '当選リスト');
     $('winningMetric').textContent = `当選 ${state.winningLists.length.toLocaleString()}商品`;
     const month = currentWinningMonth();
     if (month !== winningFolderMonth) { winningFolderOpen.clear(); winningFolderMonth = month; }
@@ -2013,7 +2029,7 @@ async function copyPendingForChatGPT(card, button) {
     `画面表示名: ${value("display_name")}`,
     `容量・規格・金額: ${[value("specification"), analysisAmount(item)].filter(Boolean).join(" / ") || "なし"}`,
     `利用先: ${value("redeem_place")}`,
-    ...(isEraberuPay(item) ? [] : [`使用期限: ${value("expires_on")}`]),
+    ...(isExpiryOptional(item) ? [] : [`使用期限: ${value("expires_on")}`]),
     `必要な商品条件: ${item?.required_conditions || "不明"}`,
     `商品画像: ${item?.image_data_uri ? "あり" : "なし"}`,
     "この内容で自動振り分け条件として問題ないか確認してください。"
