@@ -69,3 +69,14 @@ test('手動終了を商品単位で区切り、CP状態や対応件数を変更
  assert.equal(selected.closedRawRemaining,108);assert.equal(selected.closedRemaining,0);assert.deepEqual([a,b,c],before);
  assert.deepEqual(selectWinningItems([{...a,manual_finished:0},b,c],DEFAULT_VIEW).active.map(x=>x.product_id),['a','b']);
 });
+test('要確認に期限間近と期限経過が入る（未抽出がある時だけ）',()=>{
+  const jstDate = offset => new Date(Date.now() + 9*3600000 + offset*86400000).toISOString().slice(0,10);
+  const soon = product('soon',{unmatched_count:0,unexported_count:2,valid_until:jstDate(3)});
+  assert.ok(attentionReasons(soon).includes('期限あと3日'));
+  const past = product('past',{unmatched_count:0,unexported_count:1,valid_until:jstDate(-1)});
+  assert.ok(attentionReasons(past).includes('期限経過'));
+  const done = product('done',{unmatched_count:0,unexported_count:0,valid_until:jstDate(-1)});
+  assert.deepEqual(attentionReasons(done),[]);
+  const far = product('far',{unmatched_count:0,unexported_count:2,valid_until:jstDate(30)});
+  assert.deepEqual(attentionReasons(far),[]);
+});

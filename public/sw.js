@@ -1,4 +1,4 @@
-const CACHE = "winning-url-vault-pwa-paypay-expiry-20261215";
+const CACHE = "winning-url-vault-pwa-small-bundle-20261219";
 const ASSETS = [
   "/",
   "/index.html",

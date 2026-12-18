@@ -5,7 +5,7 @@ import {intakeSource,requestIntakeSource} from './intake-source.js';
 import {chiritumoHistory} from './chiritumo-history.js';
 import { isTikTokLongVideo } from '../public/tiktok-video.js';
 import { classifyTikTokVideos, recoverTikTokVideos, tikTokVideoSummary, tikTokVideoRoute } from './tiktok-videos.js';
-import { isEraberuPay } from "../public/analysis-amount.js";
+
 import { listDisplayNames, saveDisplayName } from './display-names.js';
 import { balanceRecheckOverview, recheckBalances } from "./balance-recheck.js";
 import { summarizeAnalysisAmounts } from "./analysis-amount.js";
@@ -17,7 +17,7 @@ import { lawsonLoginUrl, lawsonCampaignKey } from './lawson-url.js';
 import { registeredDevice, deviceSessionValid, newDeviceCookie, enrollDevice, challengeDevice, verifyDevice } from './device-auth.js';
 import { analyzeCouponImage } from './image-analysis.js';
 import {
-  classifyValue, codeCard, extractInputValues, isGenericName, normalizeAnalysis,
+  classifyValue, codeCard, expiryOptionalConditions, extractInputValues, isGenericName, normalizeAnalysis,
   normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson, stripAnalysisImages
 } from "./core.js";
 import { cleanupAnalysisImages } from "./analysis-cleanup.js";
@@ -34,7 +34,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.15.1";
+const VERSION = "0.15.3";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -803,7 +803,9 @@ async function confirmPending(request, env, pendingId) {
   catch { return json({ ok: false, error: "必要条件のJSONが正しくありません" }, 400); }
   const requiredConditions = stableJson(conditions);
   if (isGenericName(rawName)) return json({ ok: false, error: "汎用名は確定できません。正式商品名へ修正してください" }, 400);
-  const expiryOptional = isEraberuPay(pending) && isEraberuPay({ required_conditions: requiredConditions });
+  let pendingConditions;
+  try { pendingConditions = JSON.parse(pending.required_conditions); } catch { pendingConditions = null; }
+  const expiryOptional = expiryOptionalConditions(pendingConditions) && expiryOptionalConditions(conditions);
   const validExpiry = /^20\d{2}-\d{2}-\d{2}$/.test(expiresOn) || (expiryOptional && expiresOn === "");
   if (!normalizedName || !displayName || !redeemPlace || !validExpiry) {
     return json({ ok: false, error: "商品名・表示名・利用先・使用期限を確認してください" }, 400);
@@ -956,8 +958,11 @@ function imageConfirmationValues(body) {
   const specification = normalizeSpecification(body.specification);
   const expiresOn = String(body.expires_on || "").trim();
   if (isGenericName(rawName)) return { error: "正式な商品名を入力してください" };
-  if (!normalizedName || !displayName || !redeemPlace || !/^20\d{2}-\d{2}-\d{2}$/.test(expiresOn)) {
-    return { error: "商品名・表示名・利用先・使用期限を確認してください" };
+  // Image confirmation is the user reading the ticket by eye: an expiry that
+  // is not visible stays empty instead of forcing an invented date.
+  if (!normalizedName || !displayName || !redeemPlace
+      || (expiresOn !== "" && !/^20\d{2}-\d{2}-\d{2}$/.test(expiresOn))) {
+    return { error: "商品名・表示名・利用先・使用期限（空欄可）を確認してください" };
   }
   return { values: { rawName, displayName, redeemPlace, specification, expiresOn } };
 }

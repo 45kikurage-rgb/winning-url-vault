@@ -142,14 +142,20 @@ export function extractValues(body) {
   return [...new Set(extractInputValues(body, 5000))];
 }
 
+// Tickets whose expiry cannot be read at recognition time: giftee Box
+// (expiry lives inside the box) and PayPay gift-card OneLinks (amount and
+// expiry only exist inside the PayPay app). Every stage that would otherwise
+// require an expiry must consult this single rule.
+export function expiryOptionalConditions(conditions) {
+  return (conditions?.site === "giftee_box" && conditions?.kind === "box")
+    || conditions?.site === "paypay";
+}
+
 export function normalizeAnalysis(result) {
   const site = normalizeText(result?.site || "");
   const kind = normalizeText(result?.kind || "coupon");
   const boxCategory = normalizeText(result?.boxCategory || "");
   const isGifteeBox = site === "giftee_box" && kind === "box";
-  // PayPay gift-card OneLinks are app deep links: amount and expiry only
-  // exist inside the PayPay app, so recognition carries no expiry.
-  const isPayPay = site === "paypay";
   const isEraberuPay = isGifteeBox && boxCategory === "eraberu_pay";
   const isAmountSplitGifteeBox = isGifteeBox && boxCategory === "giftee_box";
 
@@ -185,7 +191,7 @@ export function normalizeAnalysis(result) {
   if (result?.status !== "ok") reasons.push(result?.status === "used" ? "使用済みクーポンの商品を特定できません" : result?.message || "解析結果が未確定です");
   if (isGenericName(rawName)) reasons.push("正式商品名ではなく汎用名しか取得できませんでした");
   if (!redeemPlace) reasons.push("利用先がありません");
-  if ((!expiresOn || !/^20\d{2}-\d{2}-\d{2}$/.test(expiresOn)) && !isGifteeBox && !isPayPay) reasons.push("使用期限がありません");
+  if ((!expiresOn || !/^20\d{2}-\d{2}-\d{2}$/.test(expiresOn)) && !expiryOptionalConditions({ site, kind })) reasons.push("使用期限がありません");
   if (["unknown", "mixed"].includes(result?.size)) reasons.push("容量・規格が確定していません");
   if (!site) reasons.push("解析元サイトがありません");
 

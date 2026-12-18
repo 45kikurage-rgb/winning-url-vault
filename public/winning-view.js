@@ -22,6 +22,11 @@ export function attentionReasons(item) {
   if (item.pricing_mode === 'balance_total') {
     if (Number(item.balance_unknown_count) > 0) reasons.push(`金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件`);
   } else if (item.unit_price == null) reasons.push('単価未設定');
+  if (Number(item.unexported_count) > 0) {
+    const days = expiryDays(item);
+    if (days !== null && days < 0) reasons.push('期限経過');
+    else if (days !== null && days <= 7) reasons.push(`期限あと${days}日`);
+  }
   if (item.campaign_status === 'closing') reasons.push('終了確認待ち');
   else if (item.campaign_status === 'correcting') reasons.push('訂正中');
   else if (!['active','closed'].includes(item.campaign_status)) reasons.push('状態未取得');

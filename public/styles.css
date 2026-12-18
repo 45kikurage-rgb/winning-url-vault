@@ -292,10 +292,12 @@ body{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-weight:4
 #app>header{grid-row:1;margin:0;padding:.6rem .625rem;gap:.5rem;border-bottom:1px solid #65758e;align-items:center;flex-wrap:wrap}
 #app header h1{font-size:1.2rem;line-height:1.5;margin:0;white-space:nowrap}
 #app .header-side{gap:0;min-width:0;max-width:100%;margin-left:auto}
-#app .header-revenue{min-width:0;max-width:100%;padding:0;border:0;background:transparent;gap:0;line-height:1.2}
+#app .header-revenue{min-width:0;max-width:100%;padding:0;border:0;background:transparent;gap:0;line-height:1.15}
 #app .header-revenue>div{gap:.35rem;flex-wrap:wrap}
-#app .header-revenue span{font-size:.625rem;white-space:nowrap}
-#app .header-revenue strong{max-width:100%;font-size:.6875rem;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;text-align:right}
+#app .header-revenue span{font-size:.6875rem;white-space:nowrap}
+#app .header-revenue strong{max-width:100%;font-size:.875rem;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;text-align:right}
+#app .meta.expiry-soon{color:#ffd269;font-weight:700}
+#app .meta.expiry-past{color:#ff8a8a;font-weight:700}
 #app>.revenue-notice{grid-row:2;margin:.35rem .625rem 0;padding:.4rem .6rem;border-left:3px solid #ffd269;background:#282216;color:#ffe1a0;font-size:.8125rem}
 #app>.trial-notice{grid-row:3;margin:.4rem .625rem;padding:.5rem;border-width:1px}
 #app>.tab-page{grid-row:4;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:.625rem;scrollbar-gutter:auto}
