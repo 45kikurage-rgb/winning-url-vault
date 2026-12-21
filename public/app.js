@@ -814,6 +814,7 @@ function renderWinningLists() {
   $('winningListCount').textContent = `${selected.filteredCount}/${selected.total}商品`;
   $('winningRemaining').setAttribute('aria-pressed',String(winningView.status === 'remaining'));
   $('winningAttention').setAttribute('aria-pressed',String(winningView.status === 'attention'));
+  $('winningUnpriced').setAttribute('aria-pressed',String(winningView.status === 'unpriced'));
   $('clearWinningFilters').classList.toggle('hidden',!winningView.query && winningView.status === 'all' && !winningView.place && !winningView.month && !winningView.permanent);
   for (const [id,node] of winningNodes) if (!state.winningLists.some(item => item.product_id === id)) { node.remove(); winningNodes.delete(id); }
   bindWinningControls();
@@ -2435,6 +2436,7 @@ $('winningSearch').value = winningView.query;
 $('winningSearch').oninput = event => applyWinningView({query:event.target.value});
 $('winningRemaining').onclick = () => applyWinningView({status:winningView.status === 'remaining' ? 'all' : 'remaining'});
 $('winningAttention').onclick = () => applyWinningView({status:winningView.status === 'attention' ? 'all' : 'attention'});
+$('winningUnpriced').onclick = () => applyWinningView({status:winningView.status === 'unpriced' ? 'all' : 'unpriced'});
 $('clearWinningFilters').onclick = () => applyWinningView({query:'',status:'all',place:'',month:'',permanent:false});
 $('retryWinningLoad').onclick = loadWinningLists;
 $('winningClosed').addEventListener('toggle', () => { if (!winningView.query.trim()) closedManuallyOpen=$('winningClosed').open; });
