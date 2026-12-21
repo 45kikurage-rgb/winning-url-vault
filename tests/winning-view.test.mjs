@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_VIEW, normalizeView, attentionReasons, orderWinningItems, expiryDays, expiryLabel, matchesWinningItem, selectWinningItems } from '../public/winning-view.js';
+import { DEFAULT_VIEW, normalizeView, attentionReasons, isUnpriced, orderWinningItems, expiryDays, expiryLabel, matchesWinningItem, selectWinningItems } from '../public/winning-view.js';
 const product = (product_id, extra={}) => ({product_id,display_name:product_id,output_method:'normal',campaign_status:'active',unit_price:100,total_count:17,exported_count:12,unexported_count:0,unmatched_count:5,...extra});
 
 test('対応未抽出0と終了を分離し、APIの独立集計を変更しない',()=>{
@@ -79,4 +79,27 @@ test('要確認に期限間近と期限経過が入る（未抽出がある時�
   assert.deepEqual(attentionReasons(done),[]);
   const far = product('far',{unmatched_count:0,unexported_count:2,valid_until:jstDate(30)});
   assert.deepEqual(attentionReasons(far),[]);
+});
+test('単価未設定フィルターはnullだけを拾い、0円・残高合計・TikTokを含めない',()=>{
+  const view={...DEFAULT_VIEW,status:'unpriced'};
+  const unpriced=product('unpriced',{unit_price:null,unmatched_count:0});
+  assert.equal(isUnpriced(unpriced),true);
+  assert.ok(matchesWinningItem(unpriced,view));
+  assert.ok(attentionReasons(unpriced).includes('単価未設定'));
+  for(const item of [
+    product('zero',{unit_price:0,unmatched_count:0}),
+    product('priced',{unit_price:500,unmatched_count:0}),
+    product('balance',{unit_price:null,pricing_mode:'balance_total',balance_unknown_count:0,unmatched_count:0}),
+    product('tiktok',{unit_price:null,category:'tiktok_lite_long_video',unmatched_count:0}),
+  ]) {
+    assert.equal(isUnpriced(item),false,item.product_id);
+    assert.equal(matchesWinningItem(item,view),false,item.product_id);
+    assert.equal(attentionReasons(item).includes('単価未設定'),false,item.product_id);
+  }
+  // 要確認との併用はできない（statusは単一値）。単価未設定は要確認の部分集合。
+  assert.ok(matchesWinningItem(unpriced,{...DEFAULT_VIEW,status:'attention'}));
+  const selected=selectWinningItems([unpriced,product('zero',{unit_price:0,unmatched_count:0})],view);
+  assert.deepEqual(selected.active.map(p=>p.product_id),['unpriced']);
+  assert.equal(normalizeView({status:'unpriced'}).status,'unpriced');
+  assert.equal(normalizeView({status:'unpriced '}).status,'all');
 });

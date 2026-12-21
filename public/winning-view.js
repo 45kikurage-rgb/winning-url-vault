@@ -6,13 +6,18 @@ export function normalizeView(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
   return { ...DEFAULT_VIEW,
     query:typeof source.query === 'string' ? source.query : '',
-    status:['all','remaining','attention','zero','due'].includes(source.status) ? source.status : 'all',
+    status:['all','remaining','attention','unpriced','zero','due'].includes(source.status) ? source.status : 'all',
     place:typeof source.place === 'string' ? source.place : '',
     month:typeof source.month === 'string' ? source.month : '',
     permanent:source.permanent === true,
     sort:['recommended','name','expiry','remaining'].includes(source.sort) ? source.sort : 'recommended',
     grouping:source.grouping === 'month' ? 'month' : 'flat',
     showCampaign:source.showCampaign === true, relativeDates:source.relativeDates === true };
+}
+// 単価未設定の共通判定。要確認の理由表示と単価未設定フィルターで共用する。
+// 単価0円は設定済み、残高合計方式（balance_total）とTikTok動画カードは対象外。
+export function isUnpriced(item) {
+  return Boolean(item) && !isTikTokVideoCard(item) && item.pricing_mode !== 'balance_total' && item.unit_price == null;
 }
 export function attentionReasons(item) {
   if (isTikTokVideoCard(item)) return [];
@@ -21,7 +26,7 @@ export function attentionReasons(item) {
   if (Number(item.unmatched_count) > 0) reasons.push(`対象外 ${Number(item.unmatched_count).toLocaleString()}件`);
   if (item.pricing_mode === 'balance_total') {
     if (Number(item.balance_unknown_count) > 0) reasons.push(`金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件`);
-  } else if (item.unit_price == null) reasons.push('単価未設定');
+  } else if (isUnpriced(item)) reasons.push('単価未設定');
   if (Number(item.unexported_count) > 0) {
     const days = expiryDays(item);
     if (days !== null && days < 0) reasons.push('期限経過');
@@ -80,6 +85,7 @@ export function matchesWinningItem(item, view, now = new Date()) {
   if (view.permanent && !item.show_in_permanent) return false;
   if (view.status === 'remaining' && !(Number(item.unexported_count) > 0)) return false;
   if (view.status === 'attention' && !attentionReasons(item).length) return false;
+  if (view.status === 'unpriced' && !isUnpriced(item)) return false;
   if (view.status === 'zero' && Number(item.unexported_count || 0) !== 0) return false;
   if (view.status === 'due') { const days = expiryDays(item,now); if (days === null || days > 7) return false; }
   return true;

@@ -252,9 +252,10 @@ body[data-operation-mode="production"] .summary strong{margin-top:1px;font-size:
 .winning-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
 .winning-toolbar input{width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid #71809a;background:#020713;color:#fff;font:inherit;font-size:1rem}
 .winning-toolbar button,.winning-quick button{min-height:44px;padding:7px 10px;font-size:.875rem}
-.winning-quick{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}
+.winning-quick{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:6px}
+.winning-quick button{padding:7px 6px;white-space:nowrap}
 .winning-quick [aria-pressed=true]{background:#214c65;border-color:#87d9c1;color:#fff}
-.winning-quick small{margin-left:auto;color:var(--muted);font-size:.75rem}
+.winning-quick small{margin-left:auto;color:var(--muted);font-size:.75rem;white-space:nowrap}
 #winningLoadStatus:empty{display:none}#undoLastExport{margin-top:8px;min-height:44px}
 .winning-list{gap:10px;margin-top:8px}.winning-products{display:grid;gap:7px;min-width:0}
 .winning-product-row.winning-card{padding:9px 10px;border:1px solid #53627c;background:#071020;opacity:1;min-width:0;transition:none}

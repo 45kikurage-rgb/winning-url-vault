@@ -151,7 +151,7 @@
     <section class="panel winning-panel">
       <h2 class="sr-only">当選リスト</h2>
       <div class="winning-toolbar"><label class="sr-only" for="winningSearch">商品・キャンペーンを検索</label><input id="winningSearch" type="search" placeholder="商品・キャンペーンを検索" autocomplete="off"><button id="openWinningFilters" class="secondary" type="button">詳細</button></div>
-      <div class="winning-quick"><button id="winningRemaining" class="secondary" type="button" aria-pressed="false">未抽出あり</button><button id="winningAttention" class="secondary" type="button" aria-pressed="false">要確認</button><button id="clearWinningFilters" class="secondary hidden" type="button">解除</button><small id="winningListCount"></small></div>
+      <div class="winning-quick"><button id="winningRemaining" class="secondary" type="button" aria-pressed="false">未抽出あり</button><button id="winningAttention" class="secondary" type="button" aria-pressed="false">要確認</button><button id="winningUnpriced" class="secondary" type="button" aria-pressed="false">単価未設定</button><button id="clearWinningFilters" class="secondary hidden" type="button">解除</button><small id="winningListCount"></small></div>
       <p id="winningLoadStatus" class="result" role="status"></p><button id="retryWinningLoad" class="secondary hidden" type="button">再読み込み</button>
       <button id="undoLastExport" class="secondary hidden" type="button">直前の抽出を取消</button>
       <div id="winningLists" class="winning-list"><div id="winningActive" class="winning-products"></div><details id="winningClosed" class="winning-closed"><summary><span id="winningClosedTitle">終了済み</span></summary><p id="winningClosedCounts" class="meta"></p><div id="winningClosedProducts" class="winning-products"></div></details></div>
@@ -250,7 +250,7 @@
 <dialog id="winningFiltersDialog" aria-labelledby="winningFiltersTitle">
   <div class="dialog-head"><h2 id="winningFiltersTitle">絞り込み・表示</h2><button id="winningFiltersClose" class="secondary" type="button">閉じる</button></div>
   <form id="winningFiltersForm" class="winning-filter-form">
-    <label>状態<select id="winningStatus"><option value="all">すべて</option><option value="remaining">未抽出あり</option><option value="attention">要確認</option><option value="zero">未抽出0件</option><option value="due">期限経過・7日以内</option></select></label>
+    <label>状態<select id="winningStatus"><option value="all">すべて</option><option value="remaining">未抽出あり</option><option value="attention">要確認</option><option value="unpriced">単価未設定</option><option value="zero">未抽出0件</option><option value="due">期限経過・7日以内</option></select></label>
     <p class="meta">要確認：方式未設定・対象外あり・単価未設定・終了確認待ち・訂正中・状態未取得。期限の警告ではありません。</p>
     <label>引換先<select id="winningPlace"></select></label><label>開始月<select id="winningMonth"></select></label>
     <label>並び順<select id="winningSort"><option value="recommended">標準（未抽出が多い順→キャンペーン抽選開始日が新しい順）</option><option value="name">商品名</option><option value="remaining">未抽出が多い順</option><option value="expiry">期限順</option></select></label>
