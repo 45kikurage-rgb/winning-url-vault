@@ -34,7 +34,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.15.3";
+const VERSION = "0.15.6";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -434,7 +434,7 @@ async function stageJobBatch(env, jobId, batchNo, scheduleFinalize = true) {
       staged.push({item,result:{localTikTokVideo:true},error:""});
       continue;
     }
-    if (["cokeon", "paypay", "quocardpay"].includes(item.value_type)) {
+    if (["cokeon", "paypay", "quocardpay", "amazon"].includes(item.value_type)) {
       staged.push({ item, result: { localCodeType: item.value_type }, error: "" });
       continue;
     }
@@ -717,7 +717,7 @@ async function retryUnresolved(env,source='arunomatic',onlyCokeOn=false) {
     if (isTikTokLongVideo(item.value)) {
       await classifyTikTokVideos(env,[item]);
       output.push({id:item.id,status:"active"});
-    } else if (classified && ["cokeon", "paypay", "quocardpay"].includes(classified.type)) {
+    } else if (classified && ["cokeon", "paypay", "quocardpay", "amazon"].includes(classified.type)) {
       const cardId = await ensureCodeCard(env, classified.type,intakeSource(item.intake_source));
       output.push(await assignCard(env, item.id, cardId));
     } else if (classified?.type === "url") urlItems.push(item);
@@ -752,7 +752,7 @@ async function reanalyzeCardItems(env, cardId) {
     if (isTikTokLongVideo(item.value)) {
       await classifyTikTokVideos(env, [item]);
       output.push({ id: item.id, status: "active" });
-    } else if (classified && ["cokeon", "paypay", "quocardpay"].includes(classified.type)) {
+    } else if (classified && ["cokeon", "paypay", "quocardpay", "amazon"].includes(classified.type)) {
       const targetCardId = await ensureCodeCard(env, classified.type, intakeSource(item.intake_source));
       output.push(await assignCard(env, item.id, targetCardId));
       // assignCard keeps the previous analysis for code types; drop the

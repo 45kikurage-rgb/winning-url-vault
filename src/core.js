@@ -64,6 +64,11 @@ export function codeCard(type) {
     displayName: "PayPay", redeemPlace: "PayPay", specification: "16文字英数字",
     conditions: { codeFormat: "alnum16", kind: "code" }
   };
+  if (type === "amazon") return {
+    sourceType: "amazon", rawName: "Amazonギフト券", normalizedName: "amazonギフト券",
+    displayName: "Amazon", redeemPlace: "Amazon", specification: "4-6-4英数字14文字",
+    conditions: { codeFormat: "alnum4-6-4", kind: "code" }
+  };
   if (type === "quocardpay") return {
     sourceType: "quocardpay", rawName: "QUOカードPay", normalizedName: "quoカードpay",
     displayName: "QUOカードPay", redeemPlace: "QUOカードPay", specification: "バリューコードURL",
@@ -86,6 +91,13 @@ export function classifyValue(raw, cokeOnBaseUrl = "https://c.cocacola.co.jp/spn
   if (/^[A-Za-z0-9]{16}$/.test(text) || /^[A-Za-z0-9]{4}(?:-[A-Za-z0-9]{4}){3}$/.test(text)) {
     const code = normalizePayPayCode(text);
     return { type: "paypay", canonicalValue: code, storedValue: text, code: text };
+  }
+  // Amazonギフト券 claim codes are 4-6-4 alphanumeric groups. The amount and
+  // expiry cannot be read from the code itself, so it lands on a code card
+  // priced by unit price, like PayPay codes.
+  if (/^[A-Za-z0-9]{4}-[A-Za-z0-9]{6}-[A-Za-z0-9]{4}$/.test(text)) {
+    const code = text.toUpperCase();
+    return { type: "amazon", canonicalValue: code, storedValue: code, code };
   }
   try {
     const url = new URL(text);
