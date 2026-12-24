@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyValue, expiryOptionalConditions, extractInputValues, extractValues, isGenericName, normalizeAnalysis, normalizeName, normalizeRedeemPlace } from "../src/core.js";
+import { classifyValue, codeCard, expiryOptionalConditions, extractInputValues, extractValues, isGenericName, normalizeAnalysis, normalizeName, normalizeRedeemPlace } from "../src/core.js";
 
 test("日本語の長音を商品名と利用先で保持する", () => {
   assert.equal(normalizeName("男梅サワー 350ml"), "男梅サワー 350ml");
@@ -53,6 +53,27 @@ test("Coke ONとPayPayの現行形式を分離判定する", () => {
   assert.equal(classifyValue("ABCD-EFGH-IJKL-MNOP").type, "paypay");
   assert.equal(classifyValue("ABCDEFGHIJKLMNOP").type, "paypay");
   assert.equal(classifyValue("https://giftcard.paypay.ne.jp/card/example").type, "paypay");
+});
+
+test("Amazonギフト券の4-6-4コードを専用カードとして判定する", () => {
+  const amazon = classifyValue("ABCD-EFGHIJ-KLMN");
+  assert.equal(amazon.type, "amazon");
+  assert.equal(amazon.code, "ABCD-EFGHIJ-KLMN");
+  assert.equal(amazon.canonicalValue, "ABCD-EFGHIJ-KLMN");
+  assert.equal(amazon.storedValue, "ABCD-EFGHIJ-KLMN");
+
+  // Lowercase input is the same ticket.
+  assert.equal(classifyValue("abcd-efghij-klmn").canonicalValue, amazon.canonicalValue);
+
+  // Neighbouring shapes stay with their own types or unknown.
+  assert.equal(classifyValue("ABCD-EFGH-IJKL-MNOP").type, "paypay");
+  assert.equal(classifyValue("ABCDEFGHIJKLMN").type, "unknown");
+  assert.equal(classifyValue("ABCD-EFGHI-KLMN").type, "unknown");
+
+  const card = codeCard("amazon");
+  assert.equal(card.rawName, "Amazonギフト券");
+  assert.equal(card.displayName, "Amazon");
+  assert.equal(card.conditions.codeFormat, "alnum4-6-4");
 });
 
 test("QUOカードPayのバリューコードURLを専用カードとして判定する", () => {
