@@ -1,4 +1,4 @@
-const CACHE = "winning-url-vault-pwa-zozo-20261226";
+const CACHE = "winning-url-vault-pwa-screenshots-20261226";
 const ASSETS = [
   "/",
   "/index.html",
