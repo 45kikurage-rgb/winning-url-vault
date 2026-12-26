@@ -136,6 +136,7 @@ test("期限なし許可はgiftee Box本体だけに限定する", () => {
 
 test("期限が読めないサイトだけ期限任意になる", () => {
   assert.equal(expiryOptionalConditions({ site: "paypay", kind: "gift" }), true);
+  assert.equal(expiryOptionalConditions({ site: "zozo", kind: "gift" }), true);
   assert.equal(expiryOptionalConditions({ site: "giftee_box", kind: "box" }), true);
   assert.equal(expiryOptionalConditions({ site: "giftee_box", kind: "coupon" }), false);
   assert.equal(expiryOptionalConditions({ site: "seven", kind: "coupon" }), false);
