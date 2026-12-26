@@ -23,5 +23,6 @@ export function isExpiryOptional(item) {
   let conditions;
   try { conditions = JSON.parse(item?.required_conditions || "null"); } catch { return false; }
   return (conditions?.site === "giftee_box" && conditions?.kind === "box")
-    || conditions?.site === "paypay";
+    || conditions?.site === "paypay"
+    || conditions?.site === "zozo";
 }

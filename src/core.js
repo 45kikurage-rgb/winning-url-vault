@@ -160,7 +160,8 @@ export function extractValues(body) {
 // require an expiry must consult this single rule.
 export function expiryOptionalConditions(conditions) {
   return (conditions?.site === "giftee_box" && conditions?.kind === "box")
-    || conditions?.site === "paypay";
+    || conditions?.site === "paypay"
+    || conditions?.site === "zozo";
 }
 
 export function normalizeAnalysis(result) {
