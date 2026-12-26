@@ -95,6 +95,12 @@
     <p id="receiveResult" class="result" aria-live="polite"></p>
     <button id="openSendingTokens" class="secondary" type="button">ARUNOMATIC 送信端末設定</button>
   </section>
+  <section class="panel" aria-label="スクリーンショット受信">
+    <div><h2>スクショ受信</h2><p>一度に30枚まで。受け取った分はグループとして残り、未抽出分をZIPで受け取るとその分は消えます。</p></div>
+    <div class="actions"><label class="button-like secondary" for="screenshotFiles">スクショを選ぶ</label><input id="screenshotFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden><button id="screenshotZipAll" type="button">未抽出を全部ZIP</button></div>
+    <p id="screenshotResult" class="result" aria-live="polite"></p>
+    <div id="screenshotGroups"></div>
+  </section>
   <section class="summary" aria-label="集計">
     <article><span>保有</span><strong id="total">—</strong></article>
     <article><span>確認待ち</span><strong id="pendingCount">—</strong></article>

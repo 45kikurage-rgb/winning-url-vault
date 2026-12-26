@@ -16,6 +16,7 @@ import { modeInfo, changeMode, maybeReceiveProvisional, provisionalOverview, pub
 import { lawsonLoginUrl, lawsonCampaignKey } from './lawson-url.js';
 import { registeredDevice, deviceSessionValid, newDeviceCookie, enrollDevice, challengeDevice, verifyDevice } from './device-auth.js';
 import { analyzeCouponImage } from './image-analysis.js';
+import { receiveScreenshots, listScreenshotGroups, downloadScreenshotZip } from './screenshots.js';
 import {
   classifyValue, codeCard, expiryOptionalConditions, extractInputValues, isGenericName, normalizeAnalysis,
   normalizeName, normalizeRedeemPlace, normalizeSpecification, stableJson, stripAnalysisImages
@@ -34,7 +35,7 @@ import {
   startExportBatch, undoExportBatch, setFolderVisibility, inspectUnexportedItems, setManualFinished
 } from "./extraction.js";
 
-const VERSION = "0.15.7";
+const VERSION = "0.15.8";
 const ANALYSIS_BATCH_SIZE = 40;
 const SESSION_COOKIE = "wuv_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -1455,6 +1456,11 @@ export default {
       if (pendingReanalysis && request.method === "POST") return reanalyzePending(env, pendingReanalysis[1]);
       const cardItems = url.pathname.match(/^\/api\/cards\/([0-9a-f-]+)\/items$/i);
       if (cardItems && request.method === "GET") return listCardItems(url, env, cardItems[1]);
+      if (url.pathname === "/api/screenshots" && request.method === "POST") return receiveScreenshots(request, env);
+      if (url.pathname === "/api/screenshots" && request.method === "GET") return listScreenshotGroups(env);
+      if (url.pathname === "/api/screenshots/zip" && request.method === "GET") return downloadScreenshotZip(env, null);
+      const screenshotGroupZip = url.pathname.match(/^\/api\/screenshots\/([0-9a-f-]+)\/zip$/i);
+      if (screenshotGroupZip && request.method === "GET") return downloadScreenshotZip(env, screenshotGroupZip[1]);
       if (url.pathname.startsWith("/api/")) return json({ ok: false, error: "Not found" }, 404);
       return protectedAsset(await env.ASSETS.fetch(request));
     } catch (error) {

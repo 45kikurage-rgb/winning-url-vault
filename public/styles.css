@@ -472,3 +472,7 @@ body[data-active-tab="chiritumo"] #tabSorting{display:block}
 .amount-breakdown-row small{color:var(--muted);white-space:nowrap}
 .amount-breakdown-row.total{border-color:#ffd668}
 #amountBreakdownDialog{max-height:90dvh;overflow:auto}
+.button-like{display:inline-grid;place-items:center;padding:.6rem 1rem;border:1px solid #526078;border-radius:8px;cursor:pointer;font-weight:700}
+.screenshot-group{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid #526078;padding:8px 0}
+.screenshot-group small{color:var(--muted)}
+.screenshot-group button{flex:none;white-space:nowrap}

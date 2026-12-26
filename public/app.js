@@ -2328,6 +2328,59 @@ $('pendingBanner').onclick = () => {$('pendingSection').scrollIntoView({block:'s
 $('campaignSearch').oninput = renderCampaigns;
 $('campaignFilters').onclick = event => {const b=event.target.closest('[data-cp-filter]');if(b){campaignFilter=b.dataset.cpFilter;renderCampaigns();}};
 $("receive").onclick = receive;
+async function loadScreenshotGroups() {
+  try {
+    const { groups } = await api("/api/screenshots");
+    const remaining = groups.reduce((sum, group) => sum + group.remainingCount, 0);
+    $("screenshotZipAll").disabled = remaining === 0;
+    $("screenshotZipAll").textContent = remaining ? `未抽出を全部ZIP（${remaining}枚）` : "未抽出を全部ZIP";
+    $("screenshotGroups").innerHTML = groups.length ? groups.map(group => {
+      const when = new Date(group.createdAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      const zip = group.remainingCount ? `<button type="button" data-screenshot-zip="${group.id}">ZIP（${group.remainingCount}枚）</button>` : "";
+      return `<div class="screenshot-group"><div>${when}　${group.totalCount}枚<small>　未抽出 ${group.remainingCount}枚</small></div>${zip}</div>`;
+    }).join("") : "<p><small>まだ受け取っていません。</small></p>";
+  } catch { /* screenshots panel is optional on load */ }
+}
+async function downloadScreenshotZip(path) {
+  const response = await fetch(path);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.error || `ZIPを受け取れませんでした (${response.status})`);
+  }
+  const blob = await response.blob();
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = (response.headers.get("content-disposition") || "").match(/filename="([^"]+)"/)?.[1] || "screenshots.zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  $("screenshotResult").textContent = `ZIPを受け取りました（${response.headers.get("x-screenshot-count") || "?"}枚）。受け取った分は消えました。`;
+  await loadScreenshotGroups();
+}
+$("screenshotFiles").onchange = async event => {
+  const files = [...(event.currentTarget.files || [])];
+  event.currentTarget.value = "";
+  if (!files.length) return;
+  if (files.length > 30) { $("screenshotResult").textContent = "一度に受け取れるのは30枚までです。"; return; }
+  try {
+    $("screenshotResult").textContent = `${files.length}枚を受け取り中…`;
+    const images = await Promise.all(files.map(file => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name, dataUri: reader.result });
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    })));
+    const result = await api("/api/screenshots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ images }) });
+    $("screenshotResult").textContent = `${result.count}枚を受け取りました。`;
+    await loadScreenshotGroups();
+  } catch (error) { $("screenshotResult").textContent = error.message; }
+};
+$("screenshotZipAll").onclick = () => downloadScreenshotZip("/api/screenshots/zip").catch(error => { $("screenshotResult").textContent = error.message; });
+$("screenshotGroups").onclick = event => {
+  const button = event.target.closest("[data-screenshot-zip]");
+  if (button) downloadScreenshotZip(`/api/screenshots/${button.dataset.screenshotZip}/zip`).catch(error => { $("screenshotResult").textContent = error.message; });
+};
+loadScreenshotGroups();
+
 $("clear").onclick = clearReceive;
 $("retry").onclick = retry;
 $("paste").onclick = async () => {
