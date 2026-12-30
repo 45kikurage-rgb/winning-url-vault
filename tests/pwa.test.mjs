@@ -20,7 +20,8 @@ test("PWA manifests expose the Android share target", async () => {
   assert.equal(manifest.name, "Aruno-Ticket");
   assert.equal(manifest.short_name, "Aruno-Ticket");
   assert.equal(manifest.start_url, "/");
-  assert.equal(manifest.background_color, "#ffffff");
+  assert.equal(manifest.background_color, "#000000");
+  assert.equal(manifest.theme_color, "#000000");
   assert.deepEqual(manifest.share_target, {
     action: "/share",
     method: "POST",

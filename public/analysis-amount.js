@@ -10,11 +10,31 @@ export function analysisAmount(item) {
     : `${total}（${summary.itemCount}件分）`;
 }
 
+function requiredConditions(item) {
+  try { return JSON.parse(item?.required_conditions || "null"); } catch { return null; }
+}
+
 export function isEraberuPay(item) {
-  let conditions;
-  try { conditions = JSON.parse(item?.required_conditions || "null"); } catch { return false; }
+  const conditions = requiredConditions(item);
   return conditions?.site === "giftee_box" && conditions?.kind === "box"
     && conditions?.boxCategory === "eraberu_pay";
+}
+
+// QUOカードPay cards are created two ways: the code card for
+// br.quocardpay.jp/card/<16 alnum> URLs (codeFormat condition, items are
+// value_type='quocardpay') and analyzer-judged QUO pages (site condition,
+// items are value_type='url'). Both carry the balance on the card page.
+export function isQuoCardPay(item) {
+  const conditions = requiredConditions(item);
+  return conditions?.codeFormat === "quocardpay-url-alnum16"
+    || conditions?.site === "quocardpay";
+}
+
+// Which balance recheck a winning card supports, or null.
+export function balanceRecheckKind(item) {
+  if (isEraberuPay(item)) return "eraberu_pay";
+  if (isQuoCardPay(item)) return "quocardpay";
+  return null;
 }
 
 // Mirror of expiryOptionalConditions in src/core.js: tickets whose expiry
