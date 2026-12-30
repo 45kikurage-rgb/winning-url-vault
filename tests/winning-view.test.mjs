@@ -12,7 +12,7 @@ test('対応未抽出0と終了を分離し、APIの独立集計を変更しな�
   assert.equal(result.closedRemaining,3);
   assert.deepEqual(data,before);
   assert.equal(active.exported_count,12);
-  assert.equal(attentionReasons(active).includes('対象外 5件'),true);
+  assert.equal(attentionReasons(active).includes('他未抽出 5件'),true); // 対象外(unmatched)は抽出済みも数えるため他未抽出表示に変更
   assert.equal(attentionReasons(unknown).includes('状態未取得'),true);
 });
 test('終了全体の残数は月・検索の絞り込みで消えない',()=>{

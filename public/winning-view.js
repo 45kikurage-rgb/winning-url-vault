@@ -19,15 +19,27 @@ export function normalizeView(value = {}) {
 export function isUnpriced(item) {
   return Boolean(item) && !isTikTokVideoCard(item) && item.pricing_mode !== 'balance_total' && item.unit_price == null;
 }
+export function otherUnexported(item) {
+  if (item?.other_unexported_count != null) return Math.max(0, Number(item.other_unexported_count) || 0);
+  if (item?.raw_unexported_count != null)
+    return Math.max(0, Number(item.raw_unexported_count || 0) - Number(item.unexported_count || 0));
+  return Math.max(0, Number(item?.unmatched_count) || 0);
+}
+export function rawUnexported(item) {
+  return Number(item?.raw_unexported_count ?? item?.unexported_count ?? 0) || 0;
+}
 export function attentionReasons(item) {
   if (isTikTokVideoCard(item)) return [];
   const reasons = [];
   if (!item.output_method || item.output_method === 'unset') reasons.push('方式未設定');
-  if (Number(item.unmatched_count) > 0) reasons.push(`対象外 ${Number(item.unmatched_count).toLocaleString()}件`);
+  // Other-pattern unexported only; unmatched_count also counts exported
+  // items, so it must not be shown as remaining work.
+  const other = otherUnexported(item);
+  if (other > 0) reasons.push(`他未抽出 ${other.toLocaleString()}件`);
   if (item.pricing_mode === 'balance_total') {
     if (Number(item.balance_unknown_count) > 0) reasons.push(`金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件`);
   } else if (isUnpriced(item)) reasons.push('単価未設定');
-  if (Number(item.unexported_count) > 0) {
+  if (rawUnexported(item) > 0) {
     const days = expiryDays(item);
     if (days !== null && days < 0) reasons.push('期限経過');
     else if (days !== null && days <= 7) reasons.push(`期限あと${days}日`);
@@ -83,10 +95,10 @@ export function matchesWinningItem(item, view, now = new Date()) {
   if (view.place && item.redemption_place !== view.place) return false;
   if (view.month && winningMonth(item) !== view.month) return false;
   if (view.permanent && !item.show_in_permanent) return false;
-  if (view.status === 'remaining' && !(Number(item.unexported_count) > 0)) return false;
+  if (view.status === 'remaining' && !(rawUnexported(item) > 0)) return false;
   if (view.status === 'attention' && !attentionReasons(item).length) return false;
   if (view.status === 'unpriced' && !isUnpriced(item)) return false;
-  if (view.status === 'zero' && Number(item.unexported_count || 0) !== 0) return false;
+  if (view.status === 'zero' && rawUnexported(item) !== 0) return false;
   if (view.status === 'due') { const days = expiryDays(item,now); if (days === null || days > 7) return false; }
   return true;
 }

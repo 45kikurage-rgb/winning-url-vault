@@ -6,7 +6,7 @@ import { nameUnits, validateDisplayName } from './display-name.js';
 import { DEFAULT_VIEW, normalizeView, attentionReasons, orderWinningItems, expiryDays, expiryLabel, selectWinningItems } from './winning-view.js';
 import { currentWinningMonth, winningMonth, winningMonthLabel, groupWinningFolders } from './winning-folders.js';
 import { predictAssignmentCampaign } from './assignment-prediction.js';
-import { analysisAmount, isEraberuPay, isExpiryOptional } from './analysis-amount.js';
+import { analysisAmount, balanceRecheckKind, isExpiryOptional } from './analysis-amount.js';
 import { initProvisionalUI, refreshProvisionalUI } from "./provisional-ui.js";
 import { fetchReadWithRetry } from "./network-read.js";
 import { loginWithDeviceKey, prepareDevicePairing, finishDevicePairing } from "./device-login.js";
@@ -146,26 +146,23 @@ function setMode(mode) {
 }
 
 function switchTab(name) {
-  const names = ["receive", "sorting", "chiritumo", "winning", "campaigns"];
-  const selected = names.includes(name) ? name : "receive";
+  const names = ["receive", "sorting", "winning", "campaigns"];
+  // The Chiritumo tab is gone; a saved 'chiritumo' tab lands on sorting,
+  // which is always the normal (arunomatic) source now.
+  const selected = names.includes(name) ? name : name === "chiritumo" ? "sorting" : "receive";
   document.body.dataset.activeTab = selected;
-  if(['receive','sorting','chiritumo'].includes(selected)){
-    const source=selected==='chiritumo'?'chiritumo':'arunomatic';
-    if(source!==state.sortingSource){state.sortingSource=source;state.cardsLoaded=false;state.pendingItems=new Map();state.unresolvedItems=new Map();$('pendingSection').classList.add('hidden');$('pendingBanner').classList.add('hidden');$('unknownList').replaceChildren();renderUsedCount([]);$('cards').innerHTML='<div class="empty">読み込み中…</div>';if($('pendingDialog').open)$('pendingDialog').close();}
-    $('provisionalSortingPanel').classList.toggle('hidden',source==='chiritumo');
-  }
-  for (const item of names.filter(name=>name!=='chiritumo')) {
-    const visible=item===selected||(item==='sorting'&&selected==='chiritumo');
-    $(`tab${item[0].toUpperCase()}${item.slice(1)}`).classList.toggle('hidden',!visible);
+  state.sortingSource = 'arunomatic';
+  for (const item of names) {
+    $(`tab${item[0].toUpperCase()}${item.slice(1)}`).classList.toggle('hidden', item !== selected);
   }
   document.querySelectorAll("[data-tab]").forEach(button => button.classList.toggle("active", button.dataset.tab === selected));
   try { localStorage.setItem("winning-url-vault:tab", selected); } catch {}
   renderSortingNotice();
   refreshSingleWinRecovery();
-  if(selected==='receive')void load();
+  if (selected === 'receive') void load();
   if (selected === "winning") loadWinningLists();
-  if (["sorting","chiritumo"].includes(selected)) {
-    if(selected==='sorting')refreshProvisionalUI().catch(error => console.warn("provisional refresh", error));
+  if (selected === "sorting") {
+    refreshProvisionalUI().catch(error => console.warn("provisional refresh", error));
     void load();
   }
 }
@@ -464,10 +461,10 @@ async function load() {
     // The dot means "something needs doing": unassigned cards, first-time
     // confirmations, unresolved items and provisional re-judges all count.
     const provisionalCount = cards.cards.reduce((sum, card) => sum + Number(card.provisional_count || 0), 0);
-    tabDot(source==='chiritumo'?'chiritumoTabCount':'sortingTabCount',
+    tabDot('sortingTabCount',
       sortingCount + pending.items.length + unresolved.items.length + provisionalCount,
-      source==='chiritumo'?'チリツモ':'仕分け');
-    $('sortingMetric').textContent = `${source==='chiritumo'?'チリツモから受信：':''}未仕分け ${sortingCount.toLocaleString()}件（URL・コード）`;
+      '仕分け');
+    $('sortingMetric').textContent = `未仕分け ${sortingCount.toLocaleString()}件（URL・コード）`;
     $('pendingBanner').classList.toggle('hidden',pending.items.length === 0);
     $('pendingBanner').textContent = `初回確認 ${pending.items.length.toLocaleString()}グループを確認する`;
     renderSortingCards(sortingCards);
@@ -744,17 +741,20 @@ function refreshSingleWinRecovery() {
 function winningCardHtml(item) {
   if (isTikTokVideoCard(item)) return tikTokVideoCardHtml(item);
   const id = esc(item.product_id), remaining = Number(item.unexported_count || 0);
+  const otherRemaining = Math.max(0, Number(item.other_unexported_count
+    ?? (Number(item.raw_unexported_count ?? remaining) - remaining)) || 0);
   const unset = !item.output_method || item.output_method === 'unset';
   const recheck = balanceRechecks.get(item.product_id);
-  const reasons = attentionReasons(item);
+  // The other-unexported button already shows that count; don't repeat it in notes.
+  const reasons = attentionReasons(item).filter(reason => !reason.startsWith('他未抽出 '));
   const name = displayLabel('winning',item.product_id,item.display_name || item.product_name);
   return `<div class="product-heading"><h3 data-name-scope="winning" data-name-id="${id}" title="${esc(item.product_name || name)}">${esc(name)}</h3><span class="product-total">合計${Number(item.total_count || 0).toLocaleString()}件</span></div>
     ${winningView.showCampaign ? `<div class="product-campaign">${esc(item.campaign_name || item.campaign_id)} · ${esc(item.lottery_start_date || '開始日未取得')}</div>` : ''}
     <div class="product-body"><div class="product-meta"><span class="product-spec-place">${esc(item.product_spec || '規格未設定')}／${esc(item.redemption_place || '引換先未取得')}</span><span>${esc(expiryLabel(item,winningView.relativeDates))}</span>${item.show_in_permanent ? '<span>常設</span>' : ''}</div>
-    <div class="product-controls"><small class="product-method">${esc(methodLabel(item.output_method))}</small><div class="product-actions"><button class="extract-button${remaining > 999 ? ' wide-count' : ''}" data-export-product="${id}" ${unset || remaining === 0 ? 'disabled' : ''}><span>未抽出</span><strong>${remaining.toLocaleString()}</strong><span>件</span></button><button class="secondary copy-all-button" data-copy-all-product="${id}" ${Number(item.total_count || 0) === 0 ? "disabled" : ""} title="抽出済みも含めて全件コピー">全件再コピー</button><button class="secondary product-settings" data-method-product="${id}" aria-label="${esc(name)}の設定">設定</button></div></div></div>
+    <div class="product-controls"><small class="product-method">${esc(methodLabel(item.output_method))}</small>${otherRemaining > 0 ? `<button class="other-unexported-button" data-other-unexported="${id}" aria-label="${esc(name)}の他未抽出${otherRemaining.toLocaleString()}件の内訳">他未抽出 ${otherRemaining.toLocaleString()}件</button>` : ''}<div class="product-actions"><button class="extract-button${remaining > 999 ? ' wide-count' : ''}" data-export-product="${id}" ${unset || remaining === 0 ? 'disabled' : ''}><span>未抽出</span><strong>${remaining.toLocaleString()}</strong><span>件</span></button><button class="secondary copy-all-button" data-copy-all-product="${id}" ${Number(item.total_count || 0) === 0 ? "disabled" : ""} title="抽出済みも含めて全件コピー">全件再コピー</button><button class="secondary product-settings" data-method-product="${id}" aria-label="${esc(name)}の設定">設定</button></div></div></div>
     ${item.manual_finished && item.campaign_status !== 'closed' ? '<div class="product-notes">手動で終了済みへ移動</div>' : ''}${reasons.length ? `<div class="product-notes">${esc(reasons.join(' / '))}</div>` : ''}
     ${item.pricing_mode === 'balance_total' ? `<div class="product-balance"><span>合計額</span><strong>${Number(item.balance_total_amount || 0).toLocaleString()}円</strong>${Number(item.balance_unknown_count) > 0 ? `<span>金額未取得 ${Number(item.balance_unknown_count).toLocaleString()}件</span>` : ''}<button class="secondary" data-amount-breakdown="${id}">内訳</button></div>` : ''}
-    ${isEraberuPay(item) ? `<div class="product-recheck"><span data-balance-message="${id}" role="status">${esc(recheck?.message || '再解析は設定から')}</span>${recheck?.running ? `<button class="secondary" data-stop-recheck="${id}">再解析を中断</button>` : ''}</div>` : ''}`;
+    ${balanceRecheckKind(item) ? `<div class="product-recheck"><span data-balance-message="${id}" role="status">${esc(recheck?.message || '再解析は設定から')}</span>${recheck?.running ? `<button class="secondary" data-stop-recheck="${id}">再解析を中断</button>` : ''}</div>` : ''}`;
 }
 
 function productContext(item) {
@@ -802,7 +802,7 @@ function renderWinningLists() {
   const anchor = [...port.querySelectorAll('[data-product-id]')].find(node => node.getBoundingClientRect().bottom > top && node.getClientRects().length);
   const anchorTop = anchor?.getBoundingClientRect().top;
   const focused = document.activeElement;
-  const focusKey = ['methodProduct','exportProduct','stopRecheck'].filter(key => focused?.dataset[key]).map(key => [key,focused.dataset[key]])[0];
+  const focusKey = ['methodProduct','exportProduct','stopRecheck','otherUnexported'].filter(key => focused?.dataset[key]).map(key => [key,focused.dataset[key]])[0];
   const ordered = orderWinningItems(state.winningLists,winningOrder,winningView.sort);
   winningOrder = ordered.map(item => item.product_id);
   const selected = selectWinningItems(ordered.map(item => ({...item,display_name:displayLabel('winning',item.product_id,item.display_name || item.product_name)})),winningView);
@@ -879,6 +879,7 @@ function bindWinningControls() {
   document.querySelectorAll("[data-export-product]").forEach(button => button.onclick = () => openExportAction(button.dataset.exportProduct));
   document.querySelectorAll("[data-copy-all-product]").forEach(button => button.onclick = () => openCopyAllDialog(button.dataset.copyAllProduct));
   document.querySelectorAll("[data-amount-breakdown]").forEach(button => button.onclick = () => openAmountBreakdown(button.dataset.amountBreakdown));
+  document.querySelectorAll("[data-other-unexported]").forEach(button => button.onclick = () => openOtherUnexported(button.dataset.otherUnexported));
   document.querySelectorAll("[data-stop-recheck]").forEach(button => button.onclick = () => { const progress=balanceRechecks.get(button.dataset.stopRecheck); if (progress) { progress.stopRequested=true; button.disabled=true; button.textContent="応答後に中断します"; } });
 }
 
@@ -937,6 +938,31 @@ async function confirmReassignment(){
   }
 }
 
+let otherUnexportedProductId = null;
+function openOtherUnexported(productId) {
+  const item = winningProduct(productId);
+  if (!item) return;
+  otherUnexportedProductId = productId;
+  const raw = Number(item.raw_unexported_count ?? item.unexported_count ?? 0);
+  const compatible = Number(item.unexported_count || 0);
+  const other = Math.max(0, Number(item.other_unexported_count ?? (raw - compatible)) || 0);
+  $('otherUnexportedTitle').textContent = `${displayLabel('winning',item.product_id,item.display_name || item.product_name)} の他未抽出`;
+  $('otherUnexportedContext').textContent = productContext(item);
+  $('otherUnexportedSummary').textContent = item.output_method === 'unset' || !item.output_method
+    ? `保管中の未抽出 ${raw.toLocaleString()}件。抽出方法が未設定のため、全件が他未抽出です。`
+    : `保管中の未抽出 ${raw.toLocaleString()}件／現在の方法（${methodLabel(item.output_method)}）で抽出できる ${compatible.toLocaleString()}件／他未抽出 ${other.toLocaleString()}件`;
+  const patterns = (item.unexported_patterns || []).filter(row => Number(row.count) > 0);
+  $('otherUnexportedList').innerHTML = patterns.length ? patterns.map(row => {
+    const count = Number(row.count), ok = Number(row.compatible_count || 0);
+    const note = ok === count ? '現在の方法で抽出できます'
+      : ok === 0 ? '現在の方法では抽出できません'
+      : `うち現在の方法で抽出できる ${ok.toLocaleString()}件／他未抽出 ${(count - ok).toLocaleString()}件`;
+    return `<div class="amount-breakdown-row"><span>${esc(row.label)}</span><strong>${count.toLocaleString()}件</strong><small>${esc(note)}</small></div>`;
+  }).join('') + `<div class="amount-breakdown-row total"><span>合計（保管中の未抽出）</span><strong>${raw.toLocaleString()}件</strong><small>他未抽出 ${other.toLocaleString()}件</small></div>`
+    : '<div class="empty">内訳を取得できませんでした。一覧を再読み込みしてください。</div>';
+  $('otherUnexportedDialog').showModal();
+}
+
 async function openAmountBreakdown(productId) {
   const item = winningProduct(productId);
   if (!item) return;
@@ -969,7 +995,7 @@ function updateBalanceRecheck(productId, update) {
 }
 
 async function recheckWinningBalances(productId) {
-  if (balanceRechecks.get(productId)?.running || !isEraberuPay(winningProduct(productId))) return;
+  if (balanceRechecks.get(productId)?.running || !balanceRecheckKind(winningProduct(productId))) return;
   updateBalanceRecheck(productId, { running: true, stopRequested:false, message: "再解析するURLを確認中…" });
   const counts = { checked: 0, restored: 0, positive: 0, zero: 0, unknown: 0, skipped: 0 };
   let done = 0;
@@ -1004,7 +1030,9 @@ function updateOutputSettings() {
   const item = winningProduct(state.outputProductId);
   $('outputMethodContext').textContent = productContext(item);
   if (!item) { for (const id of ['settingsReassign','settingsRecheck','settingsInspectUnexported','settingsMoveFinished']) $(id).disabled=true; return; }
-  $('outputMethodCounts').textContent = `合計 ${Number(item.total_count || 0).toLocaleString()}件 / 抽出済み ${Number(item.exported_count || 0).toLocaleString()}件 / 保管中の未抽出 ${Number(item.raw_unexported_count ?? item.unexported_count ?? 0).toLocaleString()}件 / 対応未抽出 ${Number(item.unexported_count || 0).toLocaleString()}件 / 対象外 ${Number(item.unmatched_count || 0).toLocaleString()}件`;
+  const otherCount = Math.max(0, Number(item.other_unexported_count
+    ?? (Number(item.raw_unexported_count ?? item.unexported_count ?? 0) - Number(item.unexported_count || 0))) || 0);
+  $('outputMethodCounts').textContent = `合計 ${Number(item.total_count || 0).toLocaleString()}件 / 抽出済み ${Number(item.exported_count || 0).toLocaleString()}件 / 保管中の未抽出 ${Number(item.raw_unexported_count ?? item.unexported_count ?? 0).toLocaleString()}件 / 対応未抽出 ${Number(item.unexported_count || 0).toLocaleString()}件 / 他未抽出 ${otherCount.toLocaleString()}件`;
   const rawRemaining = Number(item.raw_unexported_count ?? item.unexported_count ?? 0);
   $('settingsInspectUnexported').textContent = `未抽出の中身（${rawRemaining.toLocaleString()}件）`;
   $('settingsInspectUnexported').disabled = false;
@@ -1026,7 +1054,7 @@ function updateOutputSettings() {
   $('unitPriceSetting').classList.toggle('hidden', balanceTotal);
   $('settingsReassign').disabled = !['active','closing','correcting'].includes(item.campaign_status);
   $('settingsReassignHelp').textContent = $('settingsReassign').disabled ? '終了済みの変更はCP連携の訂正手続きから行ってください。状態未取得の場合は再読み込みしてください。' : '';
-  $('settingsRecheckSection').classList.toggle('hidden',!isEraberuPay(item));
+  $('settingsRecheckSection').classList.toggle('hidden',!balanceRecheckKind(item));
   $('settingsRecheck').disabled = Boolean(balanceRechecks.get(item.product_id)?.running);
   $('settingsRecheckProgress').textContent = balanceRechecks.get(item.product_id)?.message || '';
 }
@@ -1092,9 +1120,13 @@ async function toggleFinished() {
 
 function openBalanceRecheckConfirmation() {
   const item = winningProduct(state.outputProductId);
-  if (!isEraberuPay(item) || balanceRechecks.get(item.product_id)?.running) return;
+  const kind = balanceRecheckKind(item);
+  if (!kind || balanceRechecks.get(item.product_id)?.running) return;
   recheckConfirmProductId = item.product_id;
-  $('balanceRecheckContext').textContent=productContext(item);
+  $('balanceRecheckContext').textContent = productContext(item);
+  $('balanceRecheckHelp').textContent = kind === 'quocardpay'
+    ? 'QUOカードPayの残高を5件ずつ確認します。抽出済みでも、残高があるURLは未抽出に戻ります。残高0円・不明のURLの状態は変えません。金額・収益は変わりません。'
+    : 'えらべるPayの残高を5件ずつ確認します。抽出済みでも、残高があるURLは未抽出に戻ります。残高0円・不明のURLの状態は変えません。金額・収益は変わりません。';
   $('outputMethodDialog').close(); $('balanceRecheckDialog').showModal();
 }
 
@@ -1201,7 +1233,7 @@ function openExportAction(productId) {
       bulk1000.classList.add("hidden");
     }
   }
-  $("exportActionDialog").showModal();
+  if (!$("exportActionDialog").open) $("exportActionDialog").showModal();
 }
 
 function selectPaypayKind(kind) {
@@ -1311,10 +1343,15 @@ function showExportBatch(batch) {
   if (!$("exportBatchDialog").open) $("exportBatchDialog").showModal();
 }
 
+let bulkExportRunning = false;
 async function startBulkExport(order = "received", limit = null) {
   const productId = state.exportProductId;
-  if (!productId) return;
-  $("exportActionDialog").close();
+  if (!productId || bulkExportRunning) return;
+  bulkExportRunning = true;
+  const buttons = ["exportOneByOne","exportBulk","exportBulk1000","exportBulkAsc","exportActionClose"]
+    .map(id => [$(id), $(id).disabled]);
+  buttons.forEach(([button]) => button.disabled = true);
+  $("exportActionMessage").textContent = "コピー準備中…";
   let result;
   try {
     result = await api(`/api/products/${productId}/export-batches`, {
@@ -1332,7 +1369,10 @@ async function startBulkExport(order = "received", limit = null) {
       state.pendingExportBatch = { product_id:error.details.product_id, product_name:error.details.product_name,
         id:error.details.batch_id, count:error.details.item_count, status:"pending" };
       openExportAction(productId);
-    } else alert(`一括コピーに失敗しました：${error.message}`);
+    } else $("exportActionMessage").textContent = `一括コピーに失敗しました：${error.message}`;
+  } finally {
+    bulkExportRunning = false;
+    buttons.forEach(([button, disabled]) => button.disabled = disabled);
   }
 }
 
@@ -1344,38 +1384,64 @@ async function restorePendingExport() {
   } catch {}
 }
 
+let exportBatchActionRunning = false;
+function setExportBatchButtonsDisabled(disabled) {
+  for (const id of ["exportBatchAgain","exportBatchCancel","exportBatchComplete"]) $(id).disabled = disabled;
+}
 async function cancelExportBatch() {
-  if (!state.exportBatch) return;
+  if (!state.exportBatch || exportBatchActionRunning) return;
+  exportBatchActionRunning = true;
+  setExportBatchButtonsDisabled(true);
   $("exportBatchMessage").textContent = "キャンセル中…";
   try {
     await api(`/api/export-batches/${state.exportBatch.id}`, { method:"DELETE" });
     state.exportBatch = null; state.pendingExportBatch = null; $("exportBatchDialog").close(); await loadWinningLists();
   } catch (error) { $("exportBatchMessage").textContent = error.message; }
+  finally { exportBatchActionRunning = false; setExportBatchButtonsDisabled(false); }
 }
 
 async function completeExportBatch() {
-  if (!state.exportBatch) return;
+  if (!state.exportBatch || exportBatchActionRunning) return;
   const batchId = state.exportBatch.id;
-  $("exportBatchComplete").disabled = true;
+  exportBatchActionRunning = true;
+  setExportBatchButtonsDisabled(true);
   $("exportBatchMessage").textContent = "抽出済みを記録中…";
   try {
     const result = await api(`/api/export-batches/${batchId}/complete`, { method:"POST" });
-    try { localStorage.setItem(LAST_EXPORT_BATCH_KEY, batchId); } catch {}
+    try { localStorage.setItem(LAST_EXPORT_BATCH_KEY,
+      JSON.stringify({ id:batchId, count:Number(result.changed_count || 0) })); } catch {}
     state.exportBatch = null; state.pendingExportBatch = null; $("exportBatchDialog").close(); await loadWinningLists();
     alert(`${Number(result.changed_count || 0).toLocaleString()}件を抽出済みにしました。`);
   } catch (error) { $("exportBatchMessage").textContent = error.message; }
-  finally { $("exportBatchComplete").disabled = false; }
+  finally { exportBatchActionRunning = false; setExportBatchButtonsDisabled(false); }
 }
 
-async function undoLastExport() {
-  let batchId = ""; try { batchId = localStorage.getItem(LAST_EXPORT_BATCH_KEY) || ""; } catch {}
-  if (!batchId) return;
+function lastExportBatch() {
+  let raw = ""; try { raw = localStorage.getItem(LAST_EXPORT_BATCH_KEY) || ""; } catch {}
+  if (!raw) return null;
   try {
-    const result = await api(`/api/export-batches/${batchId}/undo`, { method:"POST" });
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.id === "string" && parsed.id)
+      return { id:parsed.id, count:Number(parsed.count) > 0 ? Number(parsed.count) : null };
+  } catch {}
+  return { id:raw, count:null };
+}
+let undoLastExportRunning = false;
+async function undoLastExport() {
+  const last = lastExportBatch();
+  if (!last || undoLastExportRunning) return;
+  const countText = last.count ? ` ${last.count.toLocaleString()}件` : "";
+  if (!confirm(`直前の抽出${countText}を未抽出へ戻しますか？`)) return;
+  undoLastExportRunning = true;
+  const button = $("undoLastExport");
+  button.disabled = true; button.textContent = "取消中…";
+  try {
+    const result = await api(`/api/export-batches/${last.id}/undo`, { method:"POST" });
     try { localStorage.removeItem(LAST_EXPORT_BATCH_KEY); } catch {}
     await loadWinningLists();
     alert(`${Number(result.undone_count || 0).toLocaleString()}件を未抽出へ戻しました。`);
   } catch (error) { alert(error.message); }
+  finally { undoLastExportRunning = false; button.disabled = false; button.textContent = "直前の抽出を取消"; }
 }
 
 async function openSingleExport() {
@@ -1412,8 +1478,11 @@ async function loadNextExportItem(productId) {
   } catch (error) { $("exportItemMessage").textContent = error.message; }
 }
 
+let exportItemActionRunning = false;
 async function useCurrentExportItem() {
-  if (!state.exportItem) return;
+  if (!state.exportItem || exportItemActionRunning || $("exportItemOpen").disabled) return;
+  exportItemActionRunning = true;
+  $("exportItemOpen").disabled = true;
   try {
     if (/^https:\/\//i.test(state.exportItem.value)) {
       window.open(state.exportItem.value, "_blank", "noopener");
@@ -1423,16 +1492,28 @@ async function useCurrentExportItem() {
       $("exportItemMessage").textContent = "文字列をコピーしました。";
     }
     $("exportItemComplete").disabled = false;
-  } catch (error) { $("exportItemMessage").textContent = error.message; }
+  } catch (error) {
+    $("exportItemMessage").textContent = error.message;
+    $("exportItemOpen").disabled = false;
+  } finally { exportItemActionRunning = false; }
 }
 
 async function completeCurrentExportItem() {
-  if (!state.exportItem || !state.exportProductId) return;
+  if (!state.exportItem || !state.exportProductId || exportItemActionRunning) return;
+  exportItemActionRunning = true;
   $("exportItemComplete").disabled = true;
+  $("exportItemOpen").disabled = true;
+  $("exportItemStop").disabled = true;
   try {
     await api(`/api/products/${state.exportProductId}/items/${state.exportItem.id}/export-complete`, { method:"POST" });
     await Promise.all([loadWinningLists(), loadNextExportItem(state.exportProductId)]);
-  } catch (error) { $("exportItemMessage").textContent = error.message; }
+  } catch (error) {
+    $("exportItemMessage").textContent = error.message;
+    $("exportItemComplete").disabled = false;
+  } finally {
+    exportItemActionRunning = false;
+    $("exportItemStop").disabled = false;
+  }
 }
 
 function campaignLabel(campaign) {
@@ -1457,7 +1538,7 @@ function placementActions(campaign) {
   const position = campaignManagement.campaigns.indexOf(row);
   const order = row.layout_enabled ? '<small>配置順 ' + (campaignManagement.campaigns.slice(0, position).filter(item => item.layout_enabled && !item.ending).length + 1) + '</small>' : '';
   return `<button type="button" class="secondary" data-manage-edit="${id}">編集</button>
-    <button type="button" class="secondary" data-manage-layout="${id}">${row.layout_enabled ? '配置換え対象' : '配置換え対象外'}</button>
+    <button type="button" class="secondary" data-manage-layout="${id}" aria-label="${row.layout_enabled ? '配置換え対象です。押すと対象外にします' : '配置換え対象外です。押すと対象にします'}" title="${row.layout_enabled ? '配置換え対象' : '配置換え対象外'}">${row.layout_enabled ? '対象外にする' : '対象にする'}</button>
     ${order}<button type="button" class="secondary" data-manage-end="${id}">終了へ</button>`;
 }
 
@@ -1859,7 +1940,7 @@ async function openClose(campaignId) {
       <span>キャンペーン総当選数<strong>${Number(preview.final_winner_count).toLocaleString()}</strong></span>
       <span>商品別合計<strong>${Number(preview.final_product_winner_count).toLocaleString()}</strong></span>
       <span>差分<strong>${Number(preview.winner_count_difference).toLocaleString()}</strong></span></div>
-      ${preview.has_mismatch ? '<p class="warning">不一致があります。数値は自動補正せず、この差分を承認した場合だけ終了できます。</p>' : '<p class="success">総数と商品別合計は一致しています。</p>'}
+      ${preview.has_mismatch ? '<p class="warning">不一致があります。数値は自動補正せず、この差分を承認した場合だけ終了できます。</p>' : '<p class="success">✓ 総数と商品別合計は一致しています。</p>'}
       <div class="preview-products">${(preview.products || []).map(product => `<div><span>${esc(product.product_name)}</span><strong>${Number(product.final_winner_count).toLocaleString()}件</strong></div>`).join("")}</div>`;
     $("closeConfirm").textContent = preview.has_mismatch ? "差分を承認して終了" : "終了を確定";
     $("closeConfirm").disabled = false;
@@ -2502,6 +2583,9 @@ $('winningFiltersForm').onsubmit = event => {
   $('winningFiltersDialog').close();
 };
 $('settingsReassign').onclick = () => { const id=state.outputProductId; $('outputMethodDialog').close(); openReassignment(id); };
+$('otherUnexportedClose').onclick = () => $('otherUnexportedDialog').close();
+$('otherUnexportedSettings').onclick = () => { const id = otherUnexportedProductId; $('otherUnexportedDialog').close(); if (id) openOutputMethod(id); };
+$('otherUnexportedContents').onclick = () => { const id = otherUnexportedProductId; $('otherUnexportedDialog').close(); if (id) { state.outputProductId = id; void openUnexportedContents(); } };
 $('settingsRecheck').onclick = openBalanceRecheckConfirmation;
 $('balanceRecheckClose').onclick = () => $('balanceRecheckDialog').close();
 $('balanceRecheckConfirm').onclick = () => { const id=recheckConfirmProductId; recheckConfirmProductId=null; $('balanceRecheckDialog').close(); if (id) void recheckWinningBalances(id); };

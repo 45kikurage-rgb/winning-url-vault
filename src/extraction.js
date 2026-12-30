@@ -71,6 +71,34 @@ async function product(env, productId) {
   return row;
 }
 
+// Mutually exclusive value patterns for the unexported breakdown. Unknown
+// value_types fall into 'other' so the pattern counts always sum to the
+// raw unexported total.
+export const UNEXPORTED_PATTERNS = [
+  ["url", "URL形式"],
+  ["quocardpay", "QUOカードPay形式"],
+  ["cokeon", "Coke ON形式"],
+  ["paypay_url", "PayPay URL形式"],
+  ["paypay_code", "PayPayコード形式"],
+  ["amazon", "Amazon形式"],
+  ["other", "文字列・その他"]
+];
+const PATTERN_CASE = `CASE
+  WHEN i.value_type='url' THEN 'url'
+  WHEN i.value_type='quocardpay' THEN 'quocardpay'
+  WHEN i.value_type='cokeon' THEN 'cokeon'
+  WHEN i.value_type='paypay' AND i.value LIKE 'https://%' THEN 'paypay_url'
+  WHEN i.value_type='paypay' THEN 'paypay_code'
+  WHEN i.value_type='amazon' THEN 'amazon'
+  ELSE 'other' END`;
+// Same compatibility rule as unexported_count below, as one expression.
+const COMPATIBLE_CASE = `(
+  p.output_method='text_single' OR
+  (p.output_method='normal' AND i.value_type IN ('url','quocardpay')) OR
+  (p.output_method='wallet' AND i.value LIKE 'https://%') OR
+  (p.output_method='cokeon' AND i.value_type='cokeon') OR
+  (p.output_method='paypay' AND i.value_type='paypay'))`;
+
 export async function listWinningLists(env) {
   const jst = new Date(Date.now() + 9 * 60 * 60 * 1000);
   const currentMonth = `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -83,18 +111,10 @@ export async function listWinningLists(env) {
     COUNT(a.item_id) total_count,
     COALESCE(SUM(CASE WHEN a.exported_at IS NULL THEN 1 ELSE 0 END),0) raw_unexported_count,
     COALESCE(SUM(CASE WHEN a.exported_at IS NOT NULL THEN 1 ELSE 0 END),0) exported_count,
-    COALESCE(SUM(CASE WHEN a.exported_at IS NULL AND (
-      p.output_method='text_single' OR
-      (p.output_method='normal' AND i.value_type IN ('url','quocardpay')) OR
-      (p.output_method='wallet' AND i.value LIKE 'https://%') OR
-      (p.output_method='cokeon' AND i.value_type='cokeon') OR
-      (p.output_method='paypay' AND i.value_type='paypay')) THEN 1 ELSE 0 END),0) unexported_count,
-    COALESCE(SUM(CASE WHEN p.output_method<>'unset' AND NOT (
-      p.output_method='text_single' OR
-      (p.output_method='normal' AND i.value_type IN ('url','quocardpay')) OR
-      (p.output_method='wallet' AND i.value LIKE 'https://%') OR
-      (p.output_method='cokeon' AND i.value_type='cokeon') OR
-      (p.output_method='paypay' AND i.value_type='paypay')) THEN 1 ELSE 0 END),0) unmatched_count,
+    COALESCE(SUM(CASE WHEN a.exported_at IS NULL AND ${COMPATIBLE_CASE} THEN 1 ELSE 0 END),0) unexported_count,
+    ${UNEXPORTED_PATTERNS.map(([key]) => `COALESCE(SUM(CASE WHEN a.exported_at IS NULL AND (${PATTERN_CASE})='${key}' THEN 1 ELSE 0 END),0) unexported_pattern_${key},
+    COALESCE(SUM(CASE WHEN a.exported_at IS NULL AND (${PATTERN_CASE})='${key}' AND ${COMPATIBLE_CASE} THEN 1 ELSE 0 END),0) unexported_pattern_${key}_compatible`).join(",\n    ")},
+    COALESCE(SUM(CASE WHEN p.output_method<>'unset' AND NOT ${COMPATIBLE_CASE} THEN 1 ELSE 0 END),0) unmatched_count,
     COALESCE(SUM(CASE WHEN a.exported_at IS NULL AND p.output_method='paypay' AND i.value_type='paypay'
       AND i.value LIKE 'https://%' THEN 1 ELSE 0 END),0) paypay_url_unexported_count,
     COALESCE(SUM(CASE WHEN a.exported_at IS NULL AND p.output_method='paypay' AND i.value_type='paypay'
@@ -111,7 +131,20 @@ export async function listWinningLists(env) {
     GROUP BY p.product_id
     ORDER BY CASE c.status WHEN 'active' THEN 0 WHEN 'closing' THEN 1 WHEN 'correcting' THEN 2 ELSE 3 END,
       c.lottery_start_date DESC,p.assigned_at DESC`).bind(currentMonth).all();
-  return rows.results || [];
+  return (rows.results || []).map(row => {
+    const patterns = UNEXPORTED_PATTERNS.map(([key, label]) => ({
+      key, label,
+      count: Number(row[`unexported_pattern_${key}`] || 0),
+      compatible_count: Number(row[`unexported_pattern_${key}_compatible`] || 0)
+    })).filter(pattern => pattern.count > 0);
+    for (const [key] of UNEXPORTED_PATTERNS) {
+      delete row[`unexported_pattern_${key}`];
+      delete row[`unexported_pattern_${key}_compatible`];
+    }
+    return { ...row,
+      other_unexported_count: Math.max(0, Number(row.raw_unexported_count || 0) - Number(row.unexported_count || 0)),
+      unexported_patterns: patterns };
+  });
 }
 
 // Read-only inspection includes unset/unsupported records, never an export.
